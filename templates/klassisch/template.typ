@@ -224,7 +224,7 @@
         #let chart-path = comp.at("chart_asset", default: none)
         #if chart-path != none and chart-path != "" [
           #v(8pt)
-          #image(chart-path, width: 100%)
+          #align(left)[#image(chart-path, width: 100%)]
         ]
       ],
       // Rechte Text-Spalte (Headline + Fliesstext)

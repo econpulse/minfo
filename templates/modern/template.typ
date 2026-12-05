@@ -235,6 +235,8 @@
     #let badge-bg = if is-fav { rgb("#ECFDF5") } else if is-gut { rgb("#FEF3C7") } else if is-bad { rgb("#FEF2F2") } else { lukb-blue-50 }
     #let badge-fg = if is-fav { rgb("#166534") } else if is-gut { rgb("#92400E") } else if is-bad { rgb("#991B1B") } else { lukb-navy }
     #let logo-path = resolve-logo-path(comp.at("logo_asset", default: none))
+    #let chart-path = comp.at("chart_asset", default: none)
+    #let has-chart = chart-path != none and chart-path != ""
 
     // Kompakter Meta-Header pro Unternehmen (zusammengehalten mit Headline)
     #block(
@@ -242,52 +244,74 @@
       fill: lukb-surface,
       stroke: (left: 3pt + accent, rest: 0.5pt + lukb-border),
       radius: (right: 5pt),
-      inset: (x: 12pt, y: 9pt),
+      inset: (x: 12pt, y: if has-chart { 6.5pt } else { 9pt }),
       below: 8pt,
       breakable: false,
       sticky: true,
     )[
       #set par(justify: false)
-      #grid(
-        columns: (1fr, auto),
-        align: (left + horizon, right + horizon),
-        column-gutter: 10pt,
-        [
-          #if logo-path != none [
-            #box(baseline: 20%, inset: (right: 8pt))[
-              #image(logo-path, height: 11mm, fit: "contain")
+      #let left-info = [
+        #if logo-path != none [
+          #box(baseline: 20%, inset: (right: 8pt))[
+            #image(logo-path, height: 11mm, fit: "contain")
+          ]
+        ]
+        #text(font: font-heading, size: 11.5pt, weight: "bold", fill: lukb-navy)[
+          #comp.company_name
+        ]
+        #let comp-pub = comp.at("publication_date", default: "")
+        #if comp.isin != "" or comp.price != "" or comp-pub != "" [
+          #v(2pt)
+          #text(font: font-body, size: 8.5pt, fill: lukb-muted)[
+            #if comp.isin != "" [ISIN: #comp.isin]
+            #if comp.isin != "" and comp.price != "" [ · ]
+            #if comp.price != "" [Kurs: #comp.price]
+            #if (comp.isin != "" or comp.price != "") and comp-pub != "" [ · ]
+            #if comp-pub != "" [Datum: #format-ch-date(comp-pub)]
+          ]
+        ]
+      ]
+      #let right-badge = [
+        #if comp.rating != "" [
+          #box(
+            fill: badge-bg,
+            stroke: 0.6pt + accent,
+            radius: 999pt,
+            inset: (x: 9pt, y: 4pt),
+          )[
+            #text(font: font-heading, size: 8pt, weight: "bold", fill: badge-fg)[
+              Anlagequalität: #comp.rating
             ]
           ]
-          #text(font: font-heading, size: 11.5pt, weight: "bold", fill: lukb-navy)[
-            #comp.company_name
-          ]
-          #let comp-pub = comp.at("publication_date", default: "")
-          #if comp.isin != "" or comp.price != "" or comp-pub != "" [
-            #v(2pt)
-            #text(font: font-body, size: 8.5pt, fill: lukb-muted)[
-              #if comp.isin != "" [ISIN: #comp.isin]
-              #if comp.isin != "" and comp.price != "" [ · ]
-              #if comp.price != "" [Kurs: #comp.price]
-              #if (comp.isin != "" or comp.price != "") and comp-pub != "" [ · ]
-              #if comp-pub != "" [Datum: #format-ch-date(comp-pub)]
-            ]
-          ]
-        ],
-        [
-          #if comp.rating != "" [
-            #box(
-              fill: badge-bg,
-              stroke: 0.6pt + accent,
-              radius: 999pt,
-              inset: (x: 9pt, y: 4pt),
-            )[
-              #text(font: font-heading, size: 8pt, weight: "bold", fill: badge-fg)[
-                Anlagequalität: #comp.rating
-              ]
-            ]
-          ]
-        ],
-      )
+        ]
+      ]
+
+      #if has-chart [
+        #grid(
+          columns: (1fr, auto, 1fr),
+          align: (left + horizon, center + horizon, right + horizon),
+          column-gutter: 10pt,
+          left-info,
+          box(
+            width: 34mm,
+            fill: white,
+            stroke: 0.4pt + lukb-border,
+            radius: 3pt,
+            inset: (x: 3.5pt, y: 2.5pt),
+          )[
+            #align(left)[#image(chart-path, width: 100%)]
+          ],
+          right-badge,
+        )
+      ] else [
+        #grid(
+          columns: (1fr, auto),
+          align: (left + horizon, right + horizon),
+          column-gutter: 10pt,
+          left-info,
+          right-badge,
+        )
+      ]
     ]
 
     #if comp.headline != "" [

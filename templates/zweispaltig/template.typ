@@ -309,7 +309,7 @@
           below: 8pt,
           breakable: false,
         )[
-          #image(chart-path, width: 100%)
+          #align(left)[#image(chart-path, width: 100%)]
         ]
       ]
 

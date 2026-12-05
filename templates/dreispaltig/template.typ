@@ -281,7 +281,7 @@
           below: 6pt,
           breakable: false,
         )[
-          #align(center)[#image(chart-path, width: 100%, height: 29mm, fit: "contain")]
+          #align(left)[#image(chart-path, width: 100%, height: 29mm, fit: "contain")]
         ]
       ]
 

@@ -289,7 +289,7 @@
             radius: 3pt,
             inset: (x: 4pt, y: 4pt),
           )[
-            #image(chart-path, width: 100%)
+            #align(left)[#image(chart-path, width: 100%)]
           ]
         ]
       ],

@@ -114,17 +114,20 @@ def render_compact_line_chart_svg(
     raw_vals = [v for _, v in pts]
     lo, hi, y_tick_vals, y_step = _pretty_y_ticks(min(raw_vals), max(raw_vals), min_ticks=3, max_ticks=5)
     y_span = max(hi - lo, 1e-9)
+    y_tick_strs = [_format_pretty_tick(v, y_step) for v in y_tick_vals]
+    max_lbl_chars = max((len(s) for s in y_tick_strs), default=3)
+    dynamic_plot_l = round(min(46.0, max(22.0, max_lbl_chars * 6.4 + 8.0)), 1)
 
-    # SVG-Geometrie (Standard 210x124 oder 2:1-Format 280x140)
+    # SVG-Geometrie (Standard 210x124 oder 25% flacheres Breitformat 280x105)
     if wide:
-        vb_w, vb_h = 280.0, 140.0
-        plot_l, plot_r = 44.0, 272.0
-        plot_t, plot_b = 22.0, 114.0
-        lbl_size = 10.6
-        hdr_size = 11.0
+        vb_w, vb_h = 280.0, 105.0
+        plot_l, plot_r = dynamic_plot_l, 272.0
+        plot_t, plot_b = 20.0, 83.0
+        lbl_size = 10.4
+        hdr_size = 10.8
     else:
         vb_w, vb_h = 210.0, 124.0
-        plot_l, plot_r = 42.0, 204.0
+        plot_l, plot_r = dynamic_plot_l, 204.0
         plot_t, plot_b = 22.0, 98.0
         lbl_size = 10.8
         hdr_size = 11.2
@@ -145,7 +148,7 @@ def render_compact_line_chart_svg(
 
     # Gridlines + Pretty Y-Ticks (unten bis oben)
     grid_svg: list[str] = []
-    for idx, val in enumerate(y_tick_vals):
+    for idx, (val, lbl_str) in enumerate(zip(y_tick_vals, y_tick_strs)):
         py = plot_b - ((val - lo) / y_span) * plot_h
         stroke_col = "#CBD5E1" if idx == 0 else "#E2E8F0"
         dash = "" if idx == 0 else ' stroke-dasharray="2,2"'
@@ -156,7 +159,7 @@ def render_compact_line_chart_svg(
         grid_svg.append(
             f'<text x="{plot_l - 5:.1f}" y="{py + 3.5:.1f}" text-anchor="end" '
             f'font-family="{_FONT_STACK}" font-size="{lbl_size}" fill="#475569">'
-            f'{html.escape(_format_pretty_tick(val, y_step))}</text>'
+            f'{html.escape(lbl_str)}</text>'
         )
 
     # X-Achsen-Labels (Start, Mitte, Ende)
@@ -167,7 +170,7 @@ def render_compact_line_chart_svg(
         (last_date.strftime("%m/%y"), plot_r, "end"),
     ]
     x_svg = [
-        f'<text x="{lx:.1f}" y="{plot_b + 16:.1f}" text-anchor="{anchor}" '
+        f'<text x="{lx:.1f}" y="{plot_b + 15:.1f}" text-anchor="{anchor}" '
         f'font-family="{_FONT_STACK}" font-size="{lbl_size}" fill="#475569">{html.escape(lbl)}</text>'
         for lbl, lx, anchor in x_labels
     ]
@@ -176,7 +179,7 @@ def render_compact_line_chart_svg(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(vb_w)} {int(vb_h)}" '
         f'width="{int(vb_w)}" height="{int(vb_h)}">'
         f'<rect x="0" y="0" width="{int(vb_w)}" height="{int(vb_h)}" fill="none"/>'
-        f'<text x="{plot_l}" y="13" text-anchor="start" font-family="{_FONT_STACK}" '
+        f'<text x="2" y="13" text-anchor="start" font-family="{_FONT_STACK}" '
         f'font-size="{hdr_size}" font-weight="600" fill="#475569">{html.escape(period_label)}</text>'
         f'<text x="{plot_r}" y="13" text-anchor="end" font-family="{_FONT_STACK}" '
         f'font-size="{hdr_size + 0.4:.1f}" font-weight="700" fill="{perf_color}">{html.escape(perf_text)}</text>'

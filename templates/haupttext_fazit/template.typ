@@ -68,20 +68,108 @@
   let main-paras = paragraphs.filter(p => not is-fazit(p))
   let fazit-paras = paragraphs.filter(p => is-fazit(p))
 
-  let left-content = [
-    #if pub-date != "" [
-      #text(font: font-body, size: 7.8pt, fill: lukb-muted)[#format-ch-date(pub-date)] \
-    ]
-    #if headline != "" [
-      #block(below: 5pt, sticky: true)[
-        #set par(justify: false)
-        #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-blue)[
-          #headline
+  let build-left-content(col-w) = [
+    #let chart-w = 44mm
+    #let gutter = 10pt
+    #let right-w = col-w - chart-w - gutter
+    #if chart-path != none and chart-path != "" and main-paras.len() > 0 and right-w >= 42mm [
+      #let p0 = str(main-paras.at(0)).trim()
+      #let words = p0.split(" ")
+      #let target-h = 27.5mm
+
+      #let lo = 0
+      #let hi = words.len()
+      #while lo < hi {
+        let mid = calc.quo(lo + hi + 1, 2)
+        let cand = block(width: right-w)[
+          #if headline != "" [
+            #block(below: 5pt)[
+              #set par(justify: false)
+              #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-blue)[#headline]
+            ]
+          ]
+          #words.slice(0, mid).join(" ")
+        ]
+        if measure(cand).height <= target-h + 2pt {
+          lo = mid
+        } else {
+          hi = mid - 1
+        }
+      }
+
+      #let top-words = words.slice(0, lo).join(" ")
+      #let rest-words = words.slice(lo).join(" ")
+      #let exact-h = measure(block(width: right-w)[
+        #if headline != "" [
+          #block(below: 5pt)[
+            #set par(justify: false)
+            #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-blue)[#headline]
+          ]
+        ]
+        #top-words
+      ]).height
+
+      #grid(
+        columns: (chart-w, 1fr),
+        column-gutter: gutter,
+        align: (left + top, left + top),
+        box(
+          width: chart-w,
+          height: exact-h,
+          fill: white,
+          stroke: 0.4pt + lukb-border,
+          radius: 4pt,
+          inset: (x: 4pt, y: 3pt),
+        )[
+          #align(left + horizon)[#image(chart-path, width: 100%, height: 100%, fit: "contain")]
+        ],
+        block(width: right-w, height: exact-h, clip: true)[
+          #if headline != "" [
+            #block(below: 5pt, sticky: true)[
+              #set par(justify: false)
+              #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-blue)[#headline]
+            ]
+          ]
+          #if top-words != "" [
+            #top-words #if rest-words != "" { linebreak(justify: true) }
+          ]
+        ],
+      )
+      #if rest-words != "" [
+        #v(0.65em, weak: true)
+        #rest-words #parbreak()
+      ]
+      #for p in main-paras.slice(1) [
+        #str(p).trim() #parbreak()
+      ]
+    ] else [
+      #if chart-path != none and chart-path != "" [
+        #block(
+          width: 46mm,
+          fill: white,
+          stroke: 0.4pt + lukb-border,
+          radius: 4pt,
+          inset: (x: 5pt, y: 4pt),
+          below: 7pt,
+          breakable: false,
+        )[
+          #align(left)[#image(chart-path, width: 100%)]
         ]
       ]
-    ]
-    #for p in main-paras [
-      #str(p).trim() #parbreak()
+      #if pub-date != "" [
+        #text(font: font-body, size: 7.8pt, fill: lukb-muted)[#format-ch-date(pub-date)] \
+      ]
+      #if headline != "" [
+        #block(below: 5pt, sticky: true)[
+          #set par(justify: false)
+          #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-blue)[
+            #headline
+          ]
+        ]
+      ]
+      #for p in main-paras [
+        #str(p).trim() #parbreak()
+      ]
     ]
     #if figures.len() > 0 [
       #for (fidx, fig) in figures.enumerate() [
@@ -109,57 +197,29 @@
   ]
 
   if fazit-paras.len() == 0 {
-    left-content
-    if chart-path != none and chart-path != "" [
-      #v(4pt)
-      #block(
-        width: 50%,
-        fill: white,
-        stroke: 0.4pt + lukb-border,
-        radius: 4pt,
-        inset: (x: 6pt, y: 4pt),
-        breakable: false,
-      )[
-        #image(chart-path, width: 100%)
-      ]
-    ]
+    layout(avail => context { build-left-content(avail.width) })
   } else {
-    let right-content = [
-      #block(
-        width: 100%,
-        fill: lukb-surface,
-        stroke: (top: 2.5pt + accent, rest: 0.5pt + lukb-border),
-        radius: (bottom: 5pt),
-        inset: (x: 10pt, y: 8pt),
-        breakable: true,
-      )[
-        #block(below: 4pt, sticky: true)[
-          #text(font: font-heading, size: 8pt, weight: "bold", fill: lukb-navy)[
-            FAZIT
-          ]
-        ]
-        #set text(font: font-body, size: 9.5pt, fill: lukb-text)
-        #set par(justify: true, leading: 0.62em, spacing: 0.7em)
-        #for fp in fazit-paras [
-          #strip-fazit-prefix(fp) #parbreak()
+    let right-content = block(
+      width: 100%,
+      fill: lukb-surface,
+      stroke: (top: 2.5pt + accent, rest: 0.5pt + lukb-border),
+      radius: (bottom: 5pt),
+      inset: (x: 10pt, y: 8pt),
+      breakable: true,
+    )[
+      #block(below: 4pt, sticky: true)[
+        #text(font: font-heading, size: 8pt, weight: "bold", fill: lukb-navy)[
+          FAZIT
         ]
       ]
-      #if chart-path != none and chart-path != "" [
-        #v(6pt)
-        #block(
-          width: 100%,
-          fill: white,
-          stroke: 0.4pt + lukb-border,
-          radius: 4pt,
-          inset: (x: 6pt, y: 4pt),
-          breakable: false,
-        )[
-          #image(chart-path, width: 100%)
-        ]
+      #set text(font: font-body, size: 9.5pt, fill: lukb-text)
+      #set par(justify: true, leading: 0.62em, spacing: 0.7em)
+      #for fp in fazit-paras [
+        #strip-fazit-prefix(fp) #parbreak()
       ]
     ]
 
-    layout(avail => {
+    layout(avail => context {
       let gutter = 16pt
       let usable = avail.width - gutter
       // Dynamische Spaltenbreiten für möglichst gleiche Höhe (38%..72% links)
@@ -167,7 +227,7 @@
       let hi = usable * 0.72
       for _ in range(7) {
         let mid = (lo + hi) / 2
-        let h-left = measure(width: mid, left-content).height
+        let h-left = measure(width: mid, build-left-content(mid)).height
         let h-right = measure(width: usable - mid, right-content).height
         if h-left > h-right {
           lo = mid
@@ -182,7 +242,7 @@
         columns: (w-left, w-right),
         column-gutter: gutter,
         align: (left + top, left + top),
-        left-content,
+        build-left-content(w-left),
         right-content,
       )
     })
@@ -231,6 +291,7 @@
   fill: lukb-text,
   lang: "de",
   region: "CH",
+  hyphenate: true,
 )
 
 #set par(
@@ -409,7 +470,7 @@
       comp.headline,
       comp.paragraphs,
       accent: accent,
-      chart-path: comp.at("chart_asset_wide", default: comp.at("chart_asset", default: none)),
+      chart-path: comp.at("chart_asset", default: none),
     )
 
     #if idx < companies.len() - 1 [
