@@ -144,6 +144,25 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
 
     active_keyword: reactive.Value[str] = reactive.Value("")
 
+    def _active_filter_days() -> int:
+        try:
+            val = input.filter_days()
+            return int(val) if str(val) in ("30", "90", "180", "360", "0") else 30
+        except Exception:
+            return 30
+
+    def _filter_imports_by_window(items: list[dict], days: int, date_val: str) -> list[dict]:
+        cutoff = (date.today() - timedelta(days=days)).isoformat() if days > 0 else None
+        out: list[dict] = []
+        for it in items:
+            pub = str(it.get("publication_date") or "").strip()
+            if cutoff and pub and pub < cutoff:
+                continue
+            if date_val and date_val != "__all__" and pub != date_val:
+                continue
+            out.append(it)
+        return out
+
     def _active_filter_date() -> str:
         try:
             val = input.filter_date()
@@ -175,6 +194,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     @reactive.effect
     def _sync_filter_choices() -> None:
         _ = state.imports_version.get()
+        days = _active_filter_days()
         dates: list[str] = []
         seen: set[str] = set()
         for item in list_imports():
@@ -187,13 +207,13 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             date_choices[d] = d
 
         author_choices: dict[str, str] = {"__all__": "Alle", "__none__": "Ohne Autor"}
-        for a in list_available_authors(days=0, sort_by="alpha_asc"):
+        for a in list_available_authors(days=days, sort_by="alpha_asc"):
             name = str(a.get("author") or "").strip()
             if name:
                 author_choices[name] = name
 
         company_choices: dict[str, str] = {"__all__": "Alle"}
-        for c in list_available_companies(days=0, sort_by="alpha_asc"):
+        for c in list_available_companies(days=days, sort_by="alpha_asc"):
             key = str(c.get("key") or "").strip()
             name = str(c.get("company_name") or key).strip()
             isin = str(c.get("isin") or "").strip()
@@ -234,10 +254,29 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         except Exception as exc:
             ui.notification_show(f"Auswahl konnte nicht geladen werden: {exc}", type="error", duration=5)
 
+    prev_filter_date = "__all__"
+    prev_filter_days = 30
+
     @reactive.effect
     def _on_filter_changed() -> None:
+        nonlocal prev_filter_date, prev_filter_days
         _ = state.imports_version.get()
+        days = _active_filter_days()
         date_val = _active_filter_date()
+
+        if date_val != "__all__" and days > 0:
+            cutoff = (date.today() - timedelta(days=days)).isoformat()
+            if date_val < cutoff:
+                if date_val != prev_filter_date:
+                    days = 0
+                    ui.update_select("filter_days", selected="0")
+                elif days != prev_filter_days:
+                    date_val = "__all__"
+                    ui.update_select("filter_date", selected="__all__")
+
+        prev_filter_date = date_val
+        prev_filter_days = days
+
         author_val = _active_filter_author()
         company_val = _active_filter_company()
         keyword_val = _active_filter_keyword()
@@ -249,16 +288,12 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 author=author_val,
                 company_key=company_val,
                 keyword=keyword_val,
-                days=0,
+                days=days,
             )
             state.current_doc.set(doc)
             return
 
-        all_items = list_imports()
-        if date_val and date_val != "__all__":
-            items = [it for it in all_items if (it.get("publication_date") or "") == date_val]
-        else:
-            items = all_items
+        items = _filter_imports_by_window(list_imports(), days, date_val)
         if not items:
             state.current_doc.set(None)
             return
@@ -276,6 +311,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     @render.ui
     def saved_imports_list() -> ui.Tag:
         _ = state.imports_version.get()
+        days = _active_filter_days()
         date_val = _active_filter_date()
         author_val = _active_filter_author()
         company_val = _active_filter_company()
@@ -322,11 +358,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             return ui.div(*cards, class_="mi-import-list")
 
         current_id = current.id if current else ""
-        all_items = list_imports()
-        if date_val and date_val != "__all__":
-            items = [it for it in all_items if (it.get("publication_date") or "") == date_val]
-        else:
-            items = all_items
+        items = _filter_imports_by_window(list_imports(), days, date_val)
         if not items:
             return ui.p(
                 "Keine Ausgaben für das gewählte Datum vorhanden.",

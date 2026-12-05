@@ -43,6 +43,22 @@ def upload_sidebar_ui() -> ui.Tag:
                     selected="__all__",
                     width="100%",
                 ),
+                ui.input_select(
+                    "filter_days",
+                    "Zeitraum",
+                    choices={
+                        "30": "Letzte 30 Tage",
+                        "90": "Letzte 90 Tage",
+                        "180": "Letzte 180 Tage",
+                        "360": "Letzte 360 Tage",
+                        "0": "Alle",
+                    },
+                    selected="30",
+                    width="100%",
+                ),
+                style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;",
+            ),
+            ui.div(
                 ui.input_selectize(
                     "filter_author",
                     "Autor",
@@ -51,9 +67,6 @@ def upload_sidebar_ui() -> ui.Tag:
                     width="100%",
                     options={"openOnFocus": True, "selectOnTab": True},
                 ),
-                style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;",
-            ),
-            ui.div(
                 ui.input_selectize(
                     "filter_company",
                     "Unternehmen",
@@ -62,7 +75,7 @@ def upload_sidebar_ui() -> ui.Tag:
                     width="100%",
                     options={"openOnFocus": True, "selectOnTab": True},
                 ),
-                style="margin-bottom: 8px;",
+                style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;",
             ),
             ui.div(
                 ui.div(
