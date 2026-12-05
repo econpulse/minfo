@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import hashlib
 import json
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -127,7 +128,11 @@ def _get_or_create_compiler(template_id: str) -> typst.Compiler:
         return compiler
 
 
-def _prepare_payload_json(doc: MorgeninfoDocument, chart_months: int = DEFAULT_CHART_MONTHS) -> str:
+def _prepare_payload_json(
+    doc: MorgeninfoDocument,
+    chart_months: int = DEFAULT_CHART_MONTHS,
+    highlight_keyword: str = "",
+) -> str:
     """Ergänzt dynamisch vorhandene ISIN-Logos sowie 12M-Kurscharts aus `ts_db` und serialisiert zu JSON."""
     data = doc.model_dump()
     companies = data.get("part2_companies", [])
@@ -197,6 +202,10 @@ def _prepare_payload_json(doc: MorgeninfoDocument, chart_months: int = DEFAULT_C
             if row.get("instrument"):
                 row["instrument"] = bind_number_units(row["instrument"])
 
+    terms = [re.escape(t.strip()) for t in (highlight_keyword or "").split() if t.strip()]
+    if terms:
+        data["highlight_terms"] = terms
+
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -240,11 +249,16 @@ def compile_morgeninfo_svg(
     doc: MorgeninfoDocument,
     template_id: str = DEFAULT_TEMPLATE_ID,
     chart_months: int = DEFAULT_CHART_MONTHS,
+    highlight_keyword: str = "",
 ) -> list[str]:
     """Kompiliert ein MorgeninfoDocument in-memory (mit LRU-Cache) zu einer Liste von SVG-Seiten."""
     compiler = _get_or_create_compiler(template_id)
     src_mtime = _COMPILER_CACHE[template_id][0]
-    payload_json = _prepare_payload_json(doc, chart_months=chart_months)
+    payload_json = _prepare_payload_json(
+        doc,
+        chart_months=chart_months,
+        highlight_keyword=highlight_keyword,
+    )
     cache_key = _render_cache_key(template_id, src_mtime, chart_months, payload_json)
 
     with _RENDER_CACHE_LOCK:

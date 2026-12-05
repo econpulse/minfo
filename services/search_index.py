@@ -483,3 +483,71 @@ def query_blocks_by_keyword(
             return [dict(r) for r in conn.execute(sql, params).fetchall()]
         finally:
             conn.close()
+
+
+def query_blocks_filtered(
+    *,
+    publication_date: str | None = None,
+    author: str | None = None,
+    company_key: str | None = None,
+    terms: list[str] | None = None,
+    cutoff_iso: str | None = None,
+    base_dir: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Kombinierte Filter-Abfrage über Datum, Autor, Unternehmen und Schlagwörter."""
+    db_path = sync_index(base_dir)
+    params: list[Any] = []
+    where_clauses: list[str] = []
+
+    pub = (publication_date or "").strip()
+    if pub and pub != "__all__":
+        where_clauses.append("b.publication_date = ?")
+        params.append(pub)
+
+    auth = (author or "").strip()
+    if auth == "__none__":
+        where_clauses.append("b.author_lower = ''")
+    elif auth and auth != "__all__":
+        where_clauses.append("b.author_lower = ?")
+        params.append(auth.lower())
+
+    comp = (company_key or "").strip()
+    if comp and comp != "__all__":
+        comp_low = comp.lower()
+        where_clauses.append(
+            "b.kind = 'company' AND (LOWER(b.company_key) = ? OR LOWER(b.company_name) = ? OR LOWER(b.isin) = ?)"
+        )
+        params.extend([comp_low, comp_low, comp_low])
+
+    clean_terms = [t.strip().lower() for t in (terms or []) if t and t.strip()]
+    if clean_terms:
+        fts_tokens: list[str] = []
+        for t in clean_terms:
+            fts_tokens.extend(_FTS_TOKEN_RE.findall(t))
+        if fts_tokens:
+            fts_expr = " AND ".join(f'"{tok}"*' for tok in fts_tokens)
+            where_clauses.append("b.block_uid IN (SELECT block_uid FROM blocks_fts WHERE blocks_fts MATCH ?)")
+            params.append(fts_expr)
+        for t in clean_terms:
+            where_clauses.append("INSTR(b.searchable_lower, ?) > 0")
+            params.append(t)
+
+    if not where_clauses:
+        return []
+
+    if cutoff_iso:
+        where_clauses.append("(b.publication_date = '' OR b.publication_date >= ?)")
+        params.append(cutoff_iso)
+
+    sql = f"""
+        SELECT b.kind, b.publication_date, b.block_json
+        FROM blocks_meta b
+        WHERE {' AND '.join(where_clauses)}
+        ORDER BY b.publication_date DESC, b.doc_id DESC, b.block_order ASC
+    """
+    with _DB_LOCK:
+        conn = _connect(db_path)
+        try:
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        finally:
+            conn.close()

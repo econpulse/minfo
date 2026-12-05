@@ -12,10 +12,11 @@ from services.composer import (
     compose_document_by_author,
     compose_document_by_company,
     compose_document_by_keyword,
+    compose_document_filtered,
     list_available_authors,
     list_available_companies,
 )
-from services.renderer import compile_morgeninfo_pdf
+from services.renderer import compile_morgeninfo_pdf, compile_morgeninfo_svg, list_available_templates
 from services.storage import save_import
 
 
@@ -137,3 +138,39 @@ def test_composer_author_and_company_timeframes(tmp_path: Path) -> None:
     assert kw_doc is not None
     assert len(kw_doc.part2_companies) == 2
     assert compose_document_by_keyword("UNBEKANNTES_WORT", days=180, ref_date=ref, base_dir=tmp_path) is None
+
+    # Kombinierter Filter (Datum + Autor + Unternehmen + Keyword)
+    d10_iso = (ref - timedelta(days=10)).isoformat()
+    filtered = compose_document_filtered(
+        publication_date=d10_iso,
+        author="Daniel Bosshard",
+        company_key="CH0126881561",
+        keyword="Positiv",
+        base_dir=tmp_path,
+    )
+    assert filtered is not None
+    assert len(filtered.part2_companies) == 1
+    assert filtered.part2_companies[0].publication_date == d10_iso
+    # UND-Verknüpfung: Autor ohne passendes Keyword liefert None
+    assert compose_document_filtered(
+        author="Daniel Bosshard",
+        keyword="UNBEKANNTES_KEYWORD",
+        base_dir=tmp_path,
+    ) is None
+
+    # "Ohne Autor" (__none__) filtert nur Blöcke ohne Autor
+    doc_no_author = _make_doc("d_noauth", ref, [("NoAuth AG", "CH0000000001", "")])
+    save_import(doc_no_author, base_dir=tmp_path)
+    only_no_auth = compose_document_filtered(author="__none__", base_dir=tmp_path)
+    assert only_no_auth is not None
+    assert [c.company_name for c in only_no_auth.part2_companies] == ["NoAuth AG"]
+    only_daniel = compose_document_filtered(author="Daniel Bosshard", base_dir=tmp_path)
+    assert only_daniel is not None
+    assert all(c.author == "Daniel Bosshard" for c in only_daniel.part2_companies)
+
+    # Gelbe Keyword-Markierung nur in der Typst-SVG-Preview
+    for tpl in list_available_templates():
+        svgs_plain = compile_morgeninfo_svg(filtered, template_id=tpl["id"])
+        svgs_hl = compile_morgeninfo_svg(filtered, template_id=tpl["id"], highlight_keyword="Positiv")
+        assert svgs_plain and "#fde047" not in "".join(svgs_plain).lower()
+        assert svgs_hl and "#fde047" in "".join(svgs_hl).lower()

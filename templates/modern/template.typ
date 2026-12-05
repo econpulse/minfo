@@ -6,6 +6,8 @@
 // ============================================================================
 
 #let payload = json(bytes(sys.inputs.at("morgeninfo_json")))
+#let hl-terms = payload.at("highlight_terms", default: ())
+#show: body => if hl-terms.len() > 0 { show regex("(?i)(" + hl-terms.join("|") + ")"): it => highlight(fill: rgb("#FDE047"), text(fill: rgb("#111827"), it)); body } else { body }
 #let src = payload.source
 #let market-tables = payload.at("part1_market_tables", default: ())
 #let companies = payload.part2_companies

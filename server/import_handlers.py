@@ -15,9 +15,7 @@ from database.repository import parse_flexible_date
 from schemas.morgeninfo import MorgeninfoDocument
 from server.state import SessionState
 from services.composer import (
-    compose_document_by_author,
-    compose_document_by_company,
-    compose_document_by_keyword,
+    compose_document_filtered,
     list_available_authors,
     list_available_companies,
 )
@@ -38,11 +36,18 @@ _PREVIEW_MAX_COMPOSED_BLOCKS = 15
 def register_import_handlers(input: Inputs, output: Outputs, session: Session, state: SessionState) -> None:
     """Registriert Upload-, Auswahl-, Download- und Render-Handler."""
 
-    # Beim Session-Start automatisch den neuesten gespeicherten Import laden (falls vorhanden)
+    # Beim Session-Start einmalig den neuesten gespeicherten Import laden (falls vorhanden)
+    startup_loaded = False
+
     @reactive.effect
     def _load_latest_on_startup() -> None:
-        if state.current_doc.get() is not None:
+        nonlocal startup_loaded
+        if startup_loaded:
             return
+        startup_loaded = True
+        with reactive.isolate():
+            if state.current_doc.get() is not None:
+                return
         items = list_imports()
         if items:
             try:
@@ -137,225 +142,149 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             logger.exception("PDF/ZIP-Import fehlgeschlagen")
             ui.notification_show(f"Fehler beim Import: {exc}", type="error", duration=7)
 
-    def _active_filter_mode() -> str:
-        try:
-            val = input.filter_mode()
-            return str(val) if val in ("date", "author", "company", "keyword") else "date"
-        except Exception:
-            return "date"
-
-    def _active_filter_days() -> int:
-        try:
-            val = input.filter_days()
-            return int(val) if val in ("30", "90", "180") else 30
-        except Exception:
-            return 30
-
-    def _active_filter_sort() -> str:
-        try:
-            val = input.filter_sort()
-            return (
-                str(val)
-                if val in ("alpha_asc", "alpha_desc", "count_desc", "count_asc")
-                else "alpha_asc"
-            )
-        except Exception:
-            return "alpha_asc"
+    active_keyword: reactive.Value[str] = reactive.Value("")
 
     def _active_filter_date() -> str:
         try:
-            val = input.filter_date_value()
+            val = input.filter_date()
             return str(val) if val else "__all__"
         except Exception:
             return "__all__"
 
-    def _active_filter_search() -> str:
+    def _active_filter_author() -> str:
         try:
-            val = input.filter_search()
+            val = input.filter_author()
+            return str(val) if val else "__all__"
+        except Exception:
+            return "__all__"
+
+    def _active_filter_company() -> str:
+        try:
+            val = input.filter_company()
+            return str(val) if val else "__all__"
+        except Exception:
+            return "__all__"
+
+    def _active_filter_keyword() -> str:
+        try:
+            val = input.filter_keyword()
             return str(val or "").strip()
         except Exception:
             return ""
 
-    @output
-    @render.ui
-    def filter_datalist_ui() -> ui.Tag:
+    @reactive.effect
+    def _sync_filter_choices() -> None:
         _ = state.imports_version.get()
-        mode = _active_filter_mode()
-        days = _active_filter_days()
-        options: list[ui.Tag] = []
-        if mode == "author":
-            for a in list_available_authors(days=days):
-                options.append(ui.tags.option(value=a["author"]))
-        elif mode == "company":
-            for c in list_available_companies(days=days, sort_by=_active_filter_sort()):
-                options.append(
-                    ui.tags.option(
-                        value=c["company_name"],
-                        label=c["isin"] or c["company_name"],
-                    )
-                )
-        elif mode == "keyword":
-            for kw in ("SNB", "Fed", "EZB", "Zins", "Inflation", "KI", "Aktienrückkauf", "Dividende"):
-                options.append(ui.tags.option(value=kw))
-        return ui.tags.datalist(*options, id="mi-filter-datalist")
+        dates: list[str] = []
+        seen: set[str] = set()
+        for item in list_imports():
+            d = str(item.get("publication_date") or "").strip()
+            if d and d not in seen:
+                seen.add(d)
+                dates.append(d)
+        date_choices: dict[str, str] = {"__all__": "Alle"}
+        for d in dates:
+            date_choices[d] = d
 
-    @output
-    @render.ui
-    def filter_secondary_control() -> ui.Tag:
-        _ = state.imports_version.get()
-        mode = _active_filter_mode()
-        if mode == "date":
-            dates = []
-            seen: set[str] = set()
-            for item in list_imports():
-                d = str(item.get("publication_date") or "").strip()
-                if d and d not in seen:
-                    seen.add(d)
-                    dates.append(d)
-            choices = {"__all__": "Alle Daten"}
-            for d in dates:
-                choices[d] = d
-            return ui.input_select(
-                "filter_date_value",
-                "Verfügbare Daten",
-                choices=choices,
-                selected="__all__",
-                width="100%",
-            )
-        return ui.input_select(
-            "filter_days",
-            "Zeitraum",
-            choices={
-                "30": "Letzte 30 Tage",
-                "90": "Letzte 90 Tage",
-                "180": "Letzte 180 Tage",
-            },
-            selected="30",
-            width="100%",
+        author_choices: dict[str, str] = {"__all__": "Alle", "__none__": "Ohne Autor"}
+        for a in list_available_authors(days=0, sort_by="alpha_asc"):
+            name = str(a.get("author") or "").strip()
+            if name:
+                author_choices[name] = name
+
+        company_choices: dict[str, str] = {"__all__": "Alle"}
+        for c in list_available_companies(days=0, sort_by="alpha_asc"):
+            key = str(c.get("key") or "").strip()
+            name = str(c.get("company_name") or key).strip()
+            isin = str(c.get("isin") or "").strip()
+            if key:
+                company_choices[key] = f"{name} ({isin})" if isin else name
+
+        with reactive.isolate():
+            cur_date = _active_filter_date()
+            cur_author = _active_filter_author()
+            cur_company = _active_filter_company()
+
+        ui.update_select(
+            "filter_date",
+            choices=date_choices,
+            selected=cur_date if cur_date in date_choices else "__all__",
         )
-
-    def _apply_filter_selection(mode: str, value: str, days: int) -> None:
-        if mode == "date":
-            if value:
-                state.active_filter_value.set(value)
-                state.current_doc.set(load_import(value))
-        elif mode == "author":
-            if value:
-                state.active_filter_value.set(value)
-                doc = compose_document_by_author(value, days=days)
-                if doc is not None:
-                    state.current_doc.set(doc)
-        elif mode == "company":
-            if value:
-                state.active_filter_value.set(value)
-                doc = compose_document_by_company(value, days=days)
-                if doc is not None:
-                    state.current_doc.set(doc)
-        elif mode == "keyword":
-            if value:
-                state.active_filter_value.set(value)
-                state.current_doc.set(compose_document_by_keyword(value, days=days))
+        ui.update_selectize(
+            "filter_author",
+            choices=author_choices,
+            selected=cur_author if cur_author in author_choices else "__all__",
+        )
+        ui.update_selectize(
+            "filter_company",
+            choices=company_choices,
+            selected=cur_company if cur_company in company_choices else "__all__",
+        )
 
     @reactive.effect
     @reactive.event(input.selected_import_id)
     def _on_select_import() -> None:
         payload = input.selected_import_id()
-        if isinstance(payload, dict):
-            val = str(payload.get("id") or "")
-            mode = str(payload.get("mode") or _active_filter_mode())
-        else:
-            val = str(payload or "")
-            mode = _active_filter_mode()
+        val = str(payload.get("id") or "") if isinstance(payload, dict) else str(payload or "")
         if not val:
             return
         try:
-            _apply_filter_selection(mode, val, _active_filter_days())
+            state.active_filter_value.set(val)
+            state.current_doc.set(load_import(val))
         except Exception as exc:
             ui.notification_show(f"Auswahl konnte nicht geladen werden: {exc}", type="error", duration=5)
 
     @reactive.effect
-    @reactive.event(input.filter_mode, input.filter_days, input.filter_date_value, input.filter_sort)
     def _on_filter_changed() -> None:
         _ = state.imports_version.get()
-        mode = _active_filter_mode()
-        days = _active_filter_days()
-        sort_by = _active_filter_sort()
-        selected_date = _active_filter_date()
-        current_val = state.active_filter_value.get()
+        date_val = _active_filter_date()
+        author_val = _active_filter_author()
+        company_val = _active_filter_company()
+        keyword_val = _active_filter_keyword()
+        active_keyword.set(keyword_val)
 
-        if mode == "date":
-            all_items = list_imports()
-            if selected_date and selected_date != "__all__":
-                items = [it for it in all_items if (it.get("publication_date") or "") == selected_date]
-            else:
-                items = all_items
-            if not items:
-                return
-            valid_ids = {it["id"] for it in items}
-            target_id = current_val if current_val in valid_ids else items[0]["id"]
+        if author_val != "__all__" or company_val != "__all__" or keyword_val:
+            doc = compose_document_filtered(
+                publication_date=date_val,
+                author=author_val,
+                company_key=company_val,
+                keyword=keyword_val,
+                days=0,
+            )
+            state.current_doc.set(doc)
+            return
+
+        all_items = list_imports()
+        if date_val and date_val != "__all__":
+            items = [it for it in all_items if (it.get("publication_date") or "") == date_val]
+        else:
+            items = all_items
+        if not items:
+            state.current_doc.set(None)
+            return
+        valid_ids = {it["id"] for it in items}
+        with reactive.isolate():
+            current = state.current_doc.get()
+        if current is None or current.source.sha256 == "composed" or current.id not in valid_ids:
             try:
-                _apply_filter_selection("date", target_id, days)
+                state.active_filter_value.set(items[0]["id"])
+                state.current_doc.set(load_import(items[0]["id"]))
             except Exception:
                 pass
-        elif mode == "author":
-            authors = list_available_authors(days=days, sort_by=sort_by)
-            if not authors:
-                state.current_doc.set(None)
-                return
-            valid_authors = {a["author"].lower(): a["author"] for a in authors}
-            target = valid_authors.get(current_val.lower(), authors[0]["author"])
-            _apply_filter_selection("author", target, days)
-        elif mode == "company":
-            companies = list_available_companies(days=days, sort_by=sort_by)
-            if not companies:
-                state.current_doc.set(None)
-                return
-            valid_keys = {c["key"].lower(): c["key"] for c in companies}
-            target = valid_keys.get(current_val.lower(), companies[0]["key"])
-            _apply_filter_selection("company", target, days)
-        elif mode == "keyword":
-            q = _active_filter_search()
-            if q:
-                _apply_filter_selection("keyword", q, days)
-
-    @reactive.effect
-    @reactive.event(input.filter_search)
-    def _on_filter_search_match() -> None:
-        q = _active_filter_search()
-        mode = _active_filter_mode()
-        days = _active_filter_days()
-        if mode == "keyword":
-            if q:
-                _apply_filter_selection("keyword", q, days)
-            return
-        q_low = q.lower()
-        if not q_low:
-            return
-        if mode == "author":
-            for a in list_available_authors(days=days):
-                if a["author"].lower() == q_low:
-                    _apply_filter_selection("author", a["author"], days)
-                    return
-        elif mode == "company":
-            for c in list_available_companies(days=days):
-                if c["company_name"].lower() == q_low or (c["isin"] and c["isin"].lower() == q_low):
-                    _apply_filter_selection("company", c["key"], days)
-                    return
 
     @output
     @render.ui
     def saved_imports_list() -> ui.Tag:
         _ = state.imports_version.get()
-        mode = _active_filter_mode()
-        days = _active_filter_days()
-        sort_by = _active_filter_sort()
-        search_q = _active_filter_search().lower()
+        date_val = _active_filter_date()
+        author_val = _active_filter_author()
+        company_val = _active_filter_company()
+        keyword_val = active_keyword.get()
         current = state.current_doc.get()
-        active_val = state.active_filter_value.get()
 
         def _make_item_button(title: str, meta: str, item_id: str, is_active: bool) -> ui.Tag:
             cls = "mi-import-item active" if is_active else "mi-import-item"
-            payload_js = json.dumps({"id": item_id, "mode": mode, "ts": 0})
+            payload_js = json.dumps({"id": item_id, "ts": 0})
             return ui.tags.button(
                 ui.div(title, class_="mi-import-date"),
                 ui.div(meta, class_="mi-import-meta"),
@@ -367,21 +296,14 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 ),
             )
 
-        if mode == "keyword":
-            raw_kw = _active_filter_search()
-            if not raw_kw:
+        if author_val != "__all__" or company_val != "__all__" or keyword_val:
+            if current is None or not (current.part2_companies or current.part3_macro_news):
                 return ui.p(
-                    f"Geben Sie oben ein Schlagwort ein (z. B. SNB, Fed), um alle Treffer der letzten {days} Tage zusammenzustellen.",
-                    style="font-size: 12.5px; color: #5A687C; margin: 0;",
-                )
-            matched_doc = current if (current and current.id.startswith("schlagwort_")) else compose_document_by_keyword(raw_kw, days=days)
-            if matched_doc is None:
-                return ui.p(
-                    f"Keine Treffer für «{raw_kw}» in den letzten {days} Tagen.",
+                    "Keine Treffer für die gewählten Filter.",
                     style="font-size: 12.5px; color: #5A687C; margin: 0;",
                 )
             cards = []
-            for comp in matched_doc.part2_companies:
+            for comp in current.part2_companies:
                 cards.append(
                     ui.div(
                         ui.div(comp.company_name, class_="mi-import-date"),
@@ -389,7 +311,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                         class_="mi-import-item active",
                     )
                 )
-            for macro in matched_doc.part3_macro_news:
+            for macro in current.part3_macro_news:
                 cards.append(
                     ui.div(
                         ui.div(macro.headline or "Makro-Kommentar", class_="mi-import-date"),
@@ -399,57 +321,10 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 )
             return ui.div(*cards, class_="mi-import-list")
 
-        if mode == "author":
-            authors = list_available_authors(days=days, sort_by=sort_by)
-            if search_q:
-                authors = [a for a in authors if search_q in a["author"].lower()]
-            if not authors:
-                return ui.p(
-                    f"Keine Autoren-Beiträge in den letzten {days} Tagen gefunden.",
-                    style="font-size: 12.5px; color: #5A687C; margin: 0;",
-                )
-            buttons = [
-                _make_item_button(
-                    a["author"],
-                    f"{a['count']} Beitrag" if a["count"] == 1 else f"{a['count']} Beiträge · letzte {days} Tage",
-                    a["author"],
-                    a["author"].lower() == active_val.lower(),
-                )
-                for a in authors
-            ]
-            return ui.div(*buttons, class_="mi-import-list")
-
-        if mode == "company":
-            companies = list_available_companies(days=days, sort_by=sort_by)
-            if search_q:
-                companies = [
-                    c
-                    for c in companies
-                    if search_q in c["company_name"].lower() or (c["isin"] and search_q in c["isin"].lower())
-                ]
-            if not companies:
-                return ui.p(
-                    f"Keine Unternehmens-Kommentare in den letzten {days} Tagen gefunden.",
-                    style="font-size: 12.5px; color: #5A687C; margin: 0;",
-                )
-            buttons = [
-                _make_item_button(
-                    c["company_name"],
-                    (f"{c['isin']} · " if c["isin"] else "")
-                    + (f"{c['count']} Kommentar" if c["count"] == 1 else f"{c['count']} Kommentare"),
-                    c["key"],
-                    c["key"].lower() == active_val.lower(),
-                )
-                for c in companies
-            ]
-            return ui.div(*buttons, class_="mi-import-list")
-
-        # Default: mode == "date"
-        selected_date = _active_filter_date()
         current_id = current.id if current else ""
         all_items = list_imports()
-        if selected_date and selected_date != "__all__":
-            items = [it for it in all_items if (it.get("publication_date") or "") == selected_date]
+        if date_val and date_val != "__all__":
+            items = [it for it in all_items if (it.get("publication_date") or "") == date_val]
         else:
             items = all_items
         if not items:
@@ -568,12 +443,14 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
 
         tpl_id = _active_template_id()
         chart_months = _active_chart_months()
+        highlight_kw = active_keyword.get()
         try:
             svg_pages = await asyncio.to_thread(
                 compile_morgeninfo_svg,
                 preview_doc,
                 tpl_id,
                 chart_months,
+                highlight_kw,
             )
         except Exception as exc:
             logger.exception("Typst-Vorschau fehlgeschlagen")

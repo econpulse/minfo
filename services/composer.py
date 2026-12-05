@@ -22,6 +22,7 @@ from services.search_index import (
     query_blocks_by_author,
     query_blocks_by_company,
     query_blocks_by_keyword,
+    query_blocks_filtered,
     query_companies,
 )
 from services.storage import list_imports, load_import
@@ -217,6 +218,64 @@ def compose_document_by_keyword(
         id=f"schlagwort_{_safe_slug(clean_kw)}_{days}d",
         source=ImportSourceMetadata(
             filename=f"Schlagwort: «{clean_kw}» (letzte {days} Tage)",
+            sha256="composed",
+            page_count=1,
+            publication_date=pub_date,
+            pdf_created_at="",
+            imported_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        ),
+        part2_companies=companies,
+        part3_macro_news=macros,
+    )
+
+
+def compose_document_filtered(
+    *,
+    publication_date: str | None = None,
+    author: str | None = None,
+    company_key: str | None = None,
+    keyword: str = "",
+    days: int = 0,
+    ref_date: date | None = None,
+    base_dir: Path | None = None,
+) -> MorgeninfoDocument | None:
+    """Komponiert ein MorgeninfoDocument aus der Kombination aller aktiven Filter."""
+    pub = (publication_date or "").strip()
+    auth = (author or "").strip()
+    comp = (company_key or "").strip()
+    terms = [t.strip().lower() for t in (keyword or "").split() if t.strip()]
+
+    rows = query_blocks_filtered(
+        publication_date=pub if pub and pub != "__all__" else None,
+        author=auth if auth and auth != "__all__" else None,
+        company_key=comp if comp and comp != "__all__" else None,
+        terms=terms,
+        cutoff_iso=_cutoff_iso(days, ref_date),
+        base_dir=base_dir,
+    )
+    if not rows:
+        return None
+
+    companies, macros, dates_seen = _hydrate_blocks(rows)
+    parts: list[str] = []
+    if pub and pub != "__all__":
+        parts.append(f"Datum {pub}")
+    if auth == "__none__":
+        parts.append("Ohne Autor")
+    elif auth and auth != "__all__":
+        parts.append(f"Autor {auth}")
+    if comp and comp != "__all__":
+        disp_comp = (companies[0].company_name or companies[0].isin) if companies else comp
+        parts.append(f"Unternehmen {disp_comp}")
+    if terms:
+        parts.append(f"Keyword «{' '.join((keyword or '').split())}»")
+
+    label = " · ".join(parts) if parts else "Filter"
+    pub_date = max(dates_seen) if dates_seen else (ref_date or date.today()).isoformat()
+    return MorgeninfoDocument(
+        id=f"filter_{_safe_slug(label)}",
+        source=ImportSourceMetadata(
+            filename=f"Filter: {label}",
             sha256="composed",
             page_count=1,
             publication_date=pub_date,
