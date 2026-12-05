@@ -19,6 +19,7 @@ from config import ASSETS_DIR, FONTS_DIR, LOGOS_DIR, TEMPLATES_DIR, TYPST_CACHE_
 from schemas.morgeninfo import MorgeninfoDocument
 from services.chart_generator import build_isin_charts_for_companies
 from services.pdf_importer import resolve_isin_logo_asset
+from services.typography import bind_number_units
 
 _COMPILER_CACHE: dict[str, tuple[float, typst.Compiler]] = {}
 _COMPILER_LOCK = threading.RLock()
@@ -177,6 +178,24 @@ def _prepare_payload_json(doc: MorgeninfoDocument, chart_months: int = DEFAULT_C
             if f and (ASSETS_DIR / f).exists()
         ]
         macro["figure_assets"] = valid_figs
+        if macro.get("headline"):
+            macro["headline"] = bind_number_units(macro["headline"])
+        macro["paragraphs"] = [bind_number_units(p) for p in (macro.get("paragraphs") or [])]
+        macro["figure_captions"] = [bind_number_units(c) for c in (macro.get("figure_captions") or [])]
+
+    for comp in companies:
+        if comp.get("headline"):
+            comp["headline"] = bind_number_units(comp["headline"])
+        if comp.get("price"):
+            comp["price"] = bind_number_units(comp["price"])
+        comp["paragraphs"] = [bind_number_units(p) for p in (comp.get("paragraphs") or [])]
+
+    for tbl in data.get("part1_market_tables", []):
+        if tbl.get("title"):
+            tbl["title"] = bind_number_units(tbl["title"])
+        for row in tbl.get("rows") or []:
+            if row.get("instrument"):
+                row["instrument"] = bind_number_units(row["instrument"])
 
     return json.dumps(data, ensure_ascii=False)
 
