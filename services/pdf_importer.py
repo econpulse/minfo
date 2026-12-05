@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 import pymupdf
 
-from config import LOGOS_DIR
+from config import ASSETS_DIR, LOGOS_DIR
 from schemas.morgeninfo import (
     CompanyCommentBlock,
     ImportSourceMetadata,
@@ -495,30 +495,77 @@ def _extract_part2_companies(
     return result
 
 
+def _save_extracted_macro_figure(
+    doc: pymupdf.Document,
+    xref: int,
+    doc_hash_prefix: str,
+    page_num: int,
+    target_dir: Path,
+) -> str | None:
+    """Extrahiert einen Chart/eine Abbildung aus Teil 3 in `assets/macro_charts/`."""
+    if xref <= 0:
+        return None
+    try:
+        info = doc.extract_image(xref)
+    except Exception:
+        return None
+    if not info or not info.get("image"):
+        return None
+    ext = str(info.get("ext") or "png").lower()
+    if ext == "jpeg":
+        ext = "jpg"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    prefix = doc_hash_prefix or "macro"
+    filename = f"{prefix}_p{page_num}_x{xref}.{ext}"
+    out_path = target_dir / filename
+    if not out_path.exists():
+        out_path.write_bytes(info["image"])
+    return f"macro_charts/{filename}"
+
+
 def _extract_part3_macro_news(
     doc: pymupdf.Document,
     page_sections: list[int],
+    doc_hash_prefix: str = "",
+    macro_charts_dir: Path | None = None,
+    extract_figures: bool = True,
 ) -> list[MacroNewsBlock]:
-    """Extrahiert die News-Spalten aus Teil 3 (Fokus und Makro)."""
+    """Extrahiert die News-Spalten inkl. eingebetteter Charts aus Teil 3 (Fokus und Makro)."""
     news_items: list[dict[str, Any]] = []
+    target_charts_dir = macro_charts_dir or (ASSETS_DIR / "macro_charts")
 
     for page_idx, section in enumerate(page_sections):
         if section != 3:
             continue
         page_num = page_idx + 1
-        blocks = [
+        page = doc[page_idx]
+        text_blocks = [
             b
-            for b in doc[page_idx].get_text("dict").get("blocks", [])
+            for b in page.get_text("dict").get("blocks", [])
             if not _is_footer_or_noise_block(b, in_part3=True)
         ]
 
+        image_blocks: list[dict[str, Any]] = []
+        if extract_figures:
+            for img in page.get_image_info(xrefs=True):
+                xref = int(img.get("xref") or 0)
+                bbox = img.get("bbox") or (0.0, 0.0, 0.0, 0.0)
+                w = float(img.get("width") or 0)
+                h = float(img.get("height") or 0)
+                if xref <= 0 or w < 40 or h < 30:
+                    continue
+                if bbox[1] < _HEADER_LOGO_MAX_Y or bbox[1] >= _PART3_DISCLAIMER_MIN_Y:
+                    continue
+                image_blocks.append({"_kind": "image", "bbox": bbox, "xref": xref})
+
+        all_blocks = text_blocks + image_blocks
         columns: dict[str, list[dict[str, Any]]] = {
             "left": sorted(
-                [b for b in blocks if b["bbox"][0] < _PART3_SPLIT_X],
+                [b for b in all_blocks if b["bbox"][0] < _PART3_SPLIT_X],
                 key=lambda b: b["bbox"][1],
             ),
             "right": sorted(
-                [b for b in blocks if b["bbox"][0] >= _PART3_SPLIT_X],
+                [b for b in all_blocks if b["bbox"][0] >= _PART3_SPLIT_X],
                 key=lambda b: b["bbox"][1],
             ),
         }
@@ -526,6 +573,19 @@ def _extract_part3_macro_news(
         for col_name in ("left", "right"):
             current_item: dict[str, Any] | None = None
             for blk in columns[col_name]:
+                if blk.get("_kind") == "image":
+                    if current_item is not None:
+                        asset_rel = _save_extracted_macro_figure(
+                            doc,
+                            int(blk["xref"]),
+                            doc_hash_prefix,
+                            page_num,
+                            target_charts_dir,
+                        )
+                        if asset_rel and asset_rel not in current_item["figure_assets"]:
+                            current_item["figure_assets"].append(asset_rel)
+                    continue
+
                 lines = blk.get("lines", [])
                 if not lines:
                     continue
@@ -546,6 +606,7 @@ def _extract_part3_macro_news(
                         "headline": headline,
                         "paragraphs": [rest] if rest else [],
                         "figure_captions": [],
+                        "figure_assets": [],
                         "source_pages": [page_num],
                     }
                     news_items.append(current_item)
@@ -569,6 +630,7 @@ def _extract_part3_macro_news(
                                 "headline": "",
                                 "paragraphs": [body],
                                 "figure_captions": [],
+                                "figure_assets": [],
                                 "source_pages": [page_num],
                             }
                             news_items.append(current_item)
@@ -595,6 +657,7 @@ def _extract_part3_macro_news(
                 paragraphs=paragraphs,
                 full_text=full_text,
                 figure_captions=item["figure_captions"],
+                figure_assets=item["figure_assets"],
                 source_pages=item["source_pages"],
             )
         )
@@ -628,7 +691,12 @@ def parse_morgeninfo_pdf_bytes(
             logos_dir=logos_dir,
             extract_logos=extract_logos,
         )
-        macro_news = _extract_part3_macro_news(doc, page_sections)
+        macro_news = _extract_part3_macro_news(
+            doc,
+            page_sections,
+            doc_hash_prefix=sha256[:8],
+            extract_figures=extract_logos,
+        )
 
         doc_id = f"{publication_date}_{sha256[:8]}"
         return MorgeninfoDocument(

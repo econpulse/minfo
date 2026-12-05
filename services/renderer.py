@@ -115,7 +115,21 @@ def _prepare_payload_json(doc: MorgeninfoDocument, chart_months: int = DEFAULT_C
     )
     for comp in companies:
         isin_upper = str(comp.get("isin") or "").strip().upper()
-        comp["chart_asset"] = chart_map.get(isin_upper) if isin_upper else None
+        eff_pub = str(comp.get("publication_date") or doc.source.publication_date or "").strip()
+        if isin_upper:
+            comp["chart_asset"] = (
+                chart_map.get(f"{isin_upper}@{eff_pub}")
+                or chart_map.get(isin_upper)
+            )
+        else:
+            comp["chart_asset"] = None
+
+    for macro in data.get("part3_macro_news", []):
+        valid_figs = [
+            f for f in (macro.get("figure_assets") or [])
+            if f and (ASSETS_DIR / f).exists()
+        ]
+        macro["figure_assets"] = valid_figs
 
     return json.dumps(data, ensure_ascii=False)
 

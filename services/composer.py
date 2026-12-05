@@ -129,6 +129,7 @@ def compose_document_by_author(
                 c_copy = comp.model_copy(deep=True)
                 c_copy.order = len(companies) + 1
                 c_copy.id = f"comp_{c_copy.order:02d}"
+                c_copy.publication_date = doc.source.publication_date
                 companies.append(c_copy)
                 doc_matched = True
         for macro in doc.part3_macro_news:
@@ -137,6 +138,7 @@ def compose_document_by_author(
                 m_copy = macro.model_copy(deep=True)
                 m_copy.order = len(macros) + 1
                 m_copy.id = f"macro_{m_copy.order:02d}"
+                m_copy.publication_date = doc.source.publication_date
                 macros.append(m_copy)
                 doc_matched = True
         if doc_matched and doc.source.publication_date:
@@ -187,6 +189,7 @@ def compose_document_by_company(
                 c_copy = comp.model_copy(deep=True)
                 c_copy.order = len(companies) + 1
                 c_copy.id = f"comp_{c_copy.order:02d}"
+                c_copy.publication_date = doc.source.publication_date
                 companies.append(c_copy)
                 if doc.source.publication_date:
                     dates_seen.append(doc.source.publication_date)

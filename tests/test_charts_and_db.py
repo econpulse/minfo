@@ -148,3 +148,33 @@ def test_parquet_missing_isin_renders_no_chart(tmp_path: Path, monkeypatch: pyte
     pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     full_text = "\n".join(page.get_text() for page in pdf_doc)
     assert full_text.count("12M-Kursverlauf") == 1
+
+
+def test_chart_excludes_publication_date_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import database.repository as repo
+
+    parquet_file = tmp_path / "Zeitreihen.parquet"
+    table = pa.table(
+        {
+            "isin": ["CH0126881561", "CH0126881561", "CH0126881561", "CH0126881561"],
+            "date": [date(2026, 1, 15), date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 5)],
+            "value": [100.0, 120.0, 999.0, 888.0],
+        }
+    )
+    pq.write_table(table, parquet_file)
+    monkeypatch.setattr(repo, "TIMESERIES_PARQUET_PATH", parquet_file)
+
+    charts_dir = tmp_path / "charts"
+    chart_map = build_isin_charts_for_companies(
+        [{"isin": "CH0126881561"}],
+        publication_date="2026-12-04",
+        months=12,
+        charts_dir=charts_dir,
+    )
+    assert "CH0126881561" in chart_map
+    svg_text = (charts_dir / Path(chart_map["CH0126881561"]).name).read_text(encoding="utf-8")
+    # 100.0 -> 120.0 (+20.0%), Schlusskurs vom 2026-12-04 (999.0) muss ausgeschlossen sein
+    assert "+20.0%" in svg_text
+    assert "999" not in svg_text

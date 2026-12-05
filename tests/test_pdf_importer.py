@@ -69,6 +69,8 @@ def test_parse_reference_morgeninfo_pdf(tmp_path: Path) -> None:
     assert macro.headline == "Warten auf den US-Arbeitsmarktbericht"
     assert macro.author == ""
     assert macro.figure_captions == ["Abbildung 1: ISM-Einkaufsmanagerindizes"]
+    assert len(macro.figure_assets) == 1
+    assert macro.figure_assets[0].startswith("macro_charts/")
     assert macro.source_pages == [5]
 
     # Keine Fusszeilen, Seitenzahlen, Disclaimer, Seite-1-Tabellen oder Blocksatz-Doppelleerzeichen

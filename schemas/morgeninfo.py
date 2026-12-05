@@ -36,6 +36,10 @@ class CompanyCommentBlock(BaseModel):
         default=None,
         description="Relativer Pfad/Dateiname eines gemappten Logos aus assets/logos/<ISIN>.*",
     )
+    publication_date: str = Field(
+        default="",
+        description="Erscheinungsdatum des Artikels (gesetzt bei gefilterten/zusammengesetzten PDFs)",
+    )
     source_pages: list[int] = Field(default_factory=list, description="Quellseiten (1-basiert)")
 
 
@@ -50,6 +54,14 @@ class MacroNewsBlock(BaseModel):
     paragraphs: list[str] = Field(default_factory=list, description="Bereinigte Textabsätze")
     full_text: str = Field(default="", description="Gesamter bereinigter Kommentartext")
     figure_captions: list[str] = Field(default_factory=list, description="Herausgefilterte Abbildungslegenden")
+    figure_assets: list[str] = Field(
+        default_factory=list,
+        description="Relative Pfade extrahierter Teil-3-Charts aus assets/macro_charts/",
+    )
+    publication_date: str = Field(
+        default="",
+        description="Erscheinungsdatum des Artikels (gesetzt bei gefilterten/zusammengesetzten PDFs)",
+    )
     source_pages: list[int] = Field(default_factory=list, description="Quellseiten (1-basiert)")
 
 

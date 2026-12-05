@@ -41,6 +41,11 @@ def test_typst_pdf_and_svg_for_template(template_id: str) -> None:
 
     # Fokus & Makro muss in jedem Layout auf einer neuen Seite beginnen
     pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    first_page_text = pdf_doc[0].get_text()
+    assert "4. Dezember 2026" in first_page_text or "4. DEZEMBER 2026" in first_page_text
     last_page_text = pdf_doc[-1].get_text()
     assert "Fokus" in last_page_text
     assert "JPM Funds" not in last_page_text
+    assert "Abbildung 1: ISM-Einkaufsmanagerindizes" in last_page_text
+    # Chart-Legende muss zwischen Fliesstext und Fazit liegen
+    assert last_page_text.index("Abbildung 1:") < last_page_text.lower().index("fazit")

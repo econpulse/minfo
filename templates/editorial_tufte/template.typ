@@ -207,11 +207,13 @@
             ]
           ]
         ]
-        #if comp.price != "" or comp.isin != "" [
+        #let comp-pub = comp.at("publication_date", default: "")
+        #if comp.price != "" or comp.isin != "" or comp-pub != "" [
           #v(6pt)
           #text(font: font-body, size: 8pt, fill: lukb-muted)[
             #if comp.price != "" [Kurs: #text(fill: lukb-text)[#comp.price] \ ]
-            #if comp.isin != "" [ISIN: #comp.isin]
+            #if comp.isin != "" [ISIN: #comp.isin \ ]
+            #if comp-pub != "" [Datum: #text(fill: lukb-text)[#format-ch-date(comp-pub)]]
           ]
         ]
         #let chart-path = comp.at("chart_asset", default: none)
@@ -292,8 +294,9 @@
         #text(font: font-heading, size: 8.5pt, weight: "bold", fill: lukb-navy)[
           Makro-Kommentar
         ] \
+        #let item-pub = item.at("publication_date", default: "")
         #text(font: font-body, size: 8pt, fill: lukb-muted)[
-          #format-long-date(src.publication_date)
+          #format-long-date(if item-pub != "" { item-pub } else { src.publication_date })
         ]
       ],
       [
@@ -304,7 +307,37 @@
             ]
           ]
         ]
-        #for p in item.paragraphs [
+        #let body-paras = item.paragraphs.filter(p => not str(p).trim().starts-with("Fazit:"))
+        #let fazit-paras = item.paragraphs.filter(p => str(p).trim().starts-with("Fazit:"))
+        #let figs = item.at("figure_assets", default: ())
+        #let caps = item.at("figure_captions", default: ())
+        #for p in body-paras [
+          #render-editorial-paragraph(p, accent: lukb-gold)
+        ]
+        #if figs.len() > 0 [
+          #for (fidx, fig) in figs.enumerate() [
+            #let fig-path = resolve-logo-path(fig)
+            #if fig-path != none [
+              #block(
+                width: 100%,
+                fill: white,
+                stroke: 0.4pt + lukb-border,
+                radius: 3pt,
+                inset: 6pt,
+                above: 6pt,
+                below: 10pt,
+                breakable: false,
+              )[
+                #align(center)[#image(fig-path, width: 100%)]
+                #if fidx < caps.len() and caps.at(fidx) != "" [
+                  #v(3pt)
+                  #align(center)[#text(font: font-body, size: 7.5pt, fill: lukb-muted)[#caps.at(fidx)]]
+                ]
+              ]
+            ]
+          ]
+        ]
+        #for p in fazit-paras [
           #render-editorial-paragraph(p, accent: lukb-gold)
         ]
       ],

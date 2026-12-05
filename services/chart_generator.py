@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import html
 import math
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Sequence
 
@@ -157,47 +157,52 @@ def build_isin_charts_for_companies(
 ) -> dict[str, str]:
     """
     Lädt für alle angegebenen Unternehmen (`isin`) die Kurs-Zeitreihen der letzten
-    `months` Monate aus `ts_db`, generiert kompakte Line-Chart-SVGs in `charts_dir`
+    `months` Monate (Enddatum strikt kleiner als das Artikeldatum: Vortagesschlusskurs)
+    aus `ts_db` / `Zeitreihen.parquet`, generiert kompakte Line-Chart-SVGs in `charts_dir`
     und gibt ein Mapping `{ISIN_UPPER: "/charts/<filename>.svg"}` zurück.
     """
     if months <= 0 or not companies:
-        return {}
-
-    isins = [
-        str(c.get("isin") or "").strip().upper()
-        for c in companies
-        if str(c.get("isin") or "").strip()
-    ]
-    unique_isins = list(dict.fromkeys(isins))
-    if not unique_isins:
-        return {}
-
-    end_dt = parse_flexible_date(publication_date) or date.today()
-    start_dt = subtract_months(end_dt, months)
-
-    ts_map = query_timeseries_data(unique_isins, start_date=start_dt, end_date=end_dt)
-    if not ts_map:
         return {}
 
     charts_dir.mkdir(parents=True, exist_ok=True)
     period_label = f"{months}M-Kursverlauf"
     chart_assets: dict[str, str] = {}
 
-    for isin in unique_isins:
-        entry = ts_map.get(isin)
-        if not entry or not entry.get("points"):
+    # Gruppiere nach effektivem Artikel-Publikationsdatum (wichtig bei Autor-/Unternehmens-Filter)
+    by_pub_date: dict[date, list[str]] = {}
+    for comp in companies:
+        isin = str(comp.get("isin") or "").strip().upper()
+        if not isin:
             continue
-        svg = render_compact_line_chart_svg(
-            entry["points"],
-            period_label=period_label,
-        )
-        if not svg:
+        eff_pub = parse_flexible_date(comp.get("publication_date") or publication_date) or date.today()
+        bucket = by_pub_date.setdefault(eff_pub, [])
+        if isin not in bucket:
+            bucket.append(isin)
+
+    for eff_pub, unique_isins in by_pub_date.items():
+        end_dt = eff_pub - timedelta(days=1)
+        start_dt = subtract_months(end_dt, months)
+        ts_map = query_timeseries_data(unique_isins, start_date=start_dt, end_date=end_dt)
+        if not ts_map:
             continue
-        digest = hashlib.sha256(svg.encode("utf-8")).hexdigest()[:12]
-        filename = f"isin_{isin}_{months}m_{digest}.svg"
-        target_path = charts_dir / filename
-        if not target_path.exists():
-            target_path.write_text(svg, encoding="utf-8")
-        chart_assets[isin] = f"/charts/{filename}"
+
+        for isin in unique_isins:
+            entry = ts_map.get(isin)
+            if not entry or not entry.get("points"):
+                continue
+            svg = render_compact_line_chart_svg(
+                entry["points"],
+                period_label=period_label,
+            )
+            if not svg:
+                continue
+            digest = hashlib.sha256(svg.encode("utf-8")).hexdigest()[:12]
+            filename = f"isin_{isin}_{months}m_{eff_pub.isoformat()}_{digest}.svg"
+            target_path = charts_dir / filename
+            if not target_path.exists():
+                target_path.write_text(svg, encoding="utf-8")
+            chart_path = f"/charts/{filename}"
+            chart_assets[f"{isin}@{eff_pub.isoformat()}"] = chart_path
+            chart_assets.setdefault(isin, chart_path)
 
     return chart_assets

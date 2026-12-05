@@ -442,6 +442,8 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 badges.append(ui.span(comp.price, class_="mi-badge"))
             if comp.author:
                 badges.append(ui.span(f"Autor: {comp.author}", class_="mi-badge"))
+            if comp.publication_date:
+                badges.append(ui.span(f"Datum: {comp.publication_date}", class_="mi-badge"))
             if comp.logo_asset:
                 badges.append(ui.span(f"Logo: {comp.logo_asset}", class_="mi-badge"))
             badges.append(
@@ -476,6 +478,16 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                             *(
                                 [ui.span(f"Autor: {macro.author}", class_="mi-badge")]
                                 if macro.author
+                                else []
+                            ),
+                            *(
+                                [ui.span(f"Datum: {macro.publication_date}", class_="mi-badge")]
+                                if macro.publication_date
+                                else []
+                            ),
+                            *(
+                                [ui.span(f"{len(macro.figure_assets)} Chart(s)", class_="mi-badge")]
+                                if macro.figure_assets
                                 else []
                             ),
                             ui.span(

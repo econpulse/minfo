@@ -63,11 +63,14 @@
   return s
 }
 
-#let render-comment-pair(headline, paragraphs, accent: lukb-cyan) = {
+#let render-comment-pair(headline, paragraphs, accent: lukb-cyan, figures: (), captions: (), pub-date: "") = {
   let main-paras = paragraphs.filter(p => not is-fazit(p))
   let fazit-paras = paragraphs.filter(p => is-fazit(p))
 
   let left-content = [
+    #if pub-date != "" [
+      #text(font: font-body, size: 7.8pt, fill: lukb-muted)[#format-ch-date(pub-date)] \
+    ]
     #if headline != "" [
       #block(below: 5pt, sticky: true)[
         #set par(justify: false)
@@ -78,6 +81,29 @@
     ]
     #for p in main-paras [
       #str(p).trim() #parbreak()
+    ]
+    #if figures.len() > 0 [
+      #for (fidx, fig) in figures.enumerate() [
+        #let fig-path = resolve-logo-path(fig)
+        #if fig-path != none [
+          #block(
+            width: 100%,
+            fill: white,
+            stroke: 0.4pt + lukb-border,
+            radius: 3pt,
+            inset: 5pt,
+            above: 4pt,
+            below: 6pt,
+            breakable: false,
+          )[
+            #align(center)[#image(fig-path, width: 100%)]
+            #if fidx < captions.len() and captions.at(fidx) != "" [
+              #v(2pt)
+              #align(center)[#text(font: font-body, size: 7.5pt, fill: lukb-muted)[#captions.at(fidx)]]
+            ]
+          ]
+        ]
+      ]
     ]
   ]
 
@@ -266,12 +292,15 @@
           #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-navy)[
             #comp.company_name
           ]
-          #if comp.isin != "" or comp.price != "" [
+          #let comp-pub = comp.at("publication_date", default: "")
+          #if comp.isin != "" or comp.price != "" or comp-pub != "" [
             #h(8pt)
             #text(font: font-body, size: 8pt, fill: lukb-muted)[
               #if comp.isin != "" [ISIN: #comp.isin]
               #if comp.isin != "" and comp.price != "" [ · ]
               #if comp.price != "" [Kurs: #comp.price]
+              #if (comp.isin != "" or comp.price != "") and comp-pub != "" [ · ]
+              #if comp-pub != "" [Datum: #format-ch-date(comp-pub)]
             ]
           ]
         ],
@@ -320,7 +349,14 @@
   ]
 
   #for (idx, item) in macros.enumerate() [
-    #render-comment-pair(item.headline, item.paragraphs, accent: lukb-cyan)
+    #render-comment-pair(
+      item.headline,
+      item.paragraphs,
+      accent: lukb-cyan,
+      figures: item.at("figure_assets", default: ()),
+      captions: item.at("figure_captions", default: ()),
+      pub-date: item.at("publication_date", default: ""),
+    )
     #if idx < macros.len() - 1 [
       #v(14pt)
       #line(length: 100%, stroke: 0.4pt + lukb-border)

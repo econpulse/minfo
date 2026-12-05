@@ -91,8 +91,17 @@
 #let section-banner(subtitle) = {
   set par(justify: false, spacing: 0.35em)
   block(width: 100%, above: 0pt, below: 12pt)[
-    #text(font: font-sans, size: 20pt, weight: "regular", fill: lukb-black)[Morgeninfo] \
-    #text(font: font-sans-bold, size: 20pt, weight: "bold", fill: lukb-black)[#subtitle]
+    #grid(
+      columns: (1fr, auto),
+      align: (left + bottom, right + bottom),
+      [
+        #text(font: font-sans, size: 20pt, weight: "regular", fill: lukb-black)[Morgeninfo] \
+        #text(font: font-sans-bold, size: 20pt, weight: "bold", fill: lukb-black)[#subtitle]
+      ],
+      if src.publication_date != "" and src.at("sha256", default: "") != "composed" {
+        text(font: font-sans, size: 9pt, fill: lukb-black)[#format-long-date(src.publication_date)]
+      },
+    )
     #v(4pt)
     #line(length: 100%, stroke: 0.5pt + lukb-black)
   ]
@@ -149,6 +158,18 @@
           #v(-3pt)
           #line(length: 100%, stroke: 0.5pt + lukb-cyan-line)
         ]
+        #let comp-pub = comp.at("publication_date", default: "")
+        #if comp-pub != "" [
+          #v(3pt)
+          #grid(
+            columns: (auto, 1fr),
+            align: (left, right),
+            text(font: font-sans, size: 9pt)[Datum],
+            text(font: font-sans, size: 9pt)[#format-ch-date(comp-pub)],
+          )
+          #v(-3pt)
+          #line(length: 100%, stroke: 0.5pt + lukb-cyan-line)
+        ]
         #let chart-path = comp.at("chart_asset", default: none)
         #if chart-path != none and chart-path != "" [
           #v(8pt)
@@ -191,12 +212,37 @@
 
   #let render-macro-column(items) = {
     for (idx, item) in items.enumerate() [
+      #let item-pub = item.at("publication_date", default: "")
+      #if item-pub != "" [
+        #text(font: font-sans, size: 7.8pt, fill: lukb-cyan)[#format-ch-date(item-pub)] \
+      ]
       #if item.headline != "" [
         #block(below: 4pt, sticky: true)[
           #text(font: font-sans-bold, size: 9.5pt, weight: "bold", fill: lukb-black)[#item.headline]
         ]
       ]
-      #for p in item.paragraphs [
+      #let body-paras = item.paragraphs.filter(p => not str(p).trim().starts-with("Fazit:"))
+      #let fazit-paras = item.paragraphs.filter(p => str(p).trim().starts-with("Fazit:"))
+      #let figs = item.at("figure_assets", default: ())
+      #let caps = item.at("figure_captions", default: ())
+      #for p in body-paras [
+        #p #parbreak()
+      ]
+      #if figs.len() > 0 [
+        #for (fidx, fig) in figs.enumerate() [
+          #let fig-path = resolve-logo-path(fig)
+          #if fig-path != none [
+            #block(width: 100%, above: 4pt, below: 8pt, breakable: false)[
+              #align(center)[#image(fig-path, width: 100%)]
+              #if fidx < caps.len() and caps.at(fidx) != "" [
+                #v(2pt)
+                #align(center)[#text(font: font-sans, size: 7.5pt, fill: lukb-black)[#caps.at(fidx)]]
+              ]
+            ]
+          ]
+        ]
+      ]
+      #for p in fazit-paras [
         #p #parbreak()
       ]
       #if idx < items.len() - 1 [

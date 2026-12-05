@@ -97,6 +97,7 @@ def test_composer_author_and_company_timeframes(tmp_path: Path) -> None:
     assert doc_author is not None
     assert len(doc_author.part2_companies) == 3
     assert [c.order for c in doc_author.part2_companies] == [1, 2, 3]
+    assert all(c.publication_date != "" for c in doc_author.part2_companies)
     assert compile_morgeninfo_pdf(doc_author, template_id="editorial_tufte").startswith(b"%PDF")
 
     # Komposition nach Unternehmen (ISIN)
@@ -108,4 +109,5 @@ def test_composer_author_and_company_timeframes(tmp_path: Path) -> None:
     doc_comp = compose_document_by_company("CH0126881561", days=90, ref_date=ref, base_dir=tmp_path)
     assert doc_comp is not None
     assert len(doc_comp.part2_companies) == 2
+    assert all(c.publication_date != "" for c in doc_comp.part2_companies)
     assert compile_morgeninfo_pdf(doc_comp, template_id="klassisch").startswith(b"%PDF")
