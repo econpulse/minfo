@@ -261,10 +261,13 @@
   ]
 
   #for (idx, comp) in companies.enumerate() [
-    #let is-fav = lower(comp.rating) == "favorisiert"
-    #let accent = if is-fav { lukb-gold } else { lukb-cyan }
-    #let badge-bg = if is-fav { lukb-gold-bg } else { lukb-blue-50 }
-    #let badge-fg = if is-fav { rgb("#8A6914") } else { lukb-navy }
+    #let r-low = lower(str(comp.rating).trim())
+    #let is-fav = r-low == "favorisiert"
+    #let is-gut = r-low == "gut"
+    #let is-bad = r-low == "mangelhaft"
+    #let accent = if is-fav { rgb("#15803D") } else if is-gut { rgb("#D97706") } else if is-bad { rgb("#DC2626") } else { lukb-cyan }
+    #let badge-bg = if is-fav { rgb("#ECFDF5") } else if is-gut { rgb("#FEF3C7") } else if is-bad { rgb("#FEF2F2") } else { lukb-blue-50 }
+    #let badge-fg = if is-fav { rgb("#166534") } else if is-gut { rgb("#92400E") } else if is-bad { rgb("#991B1B") } else { lukb-navy }
     #let logo-path = resolve-logo-path(comp.at("logo_asset", default: none))
 
     // Kompakter Unternehmens-Header (sticky mit nachfolgendem Kommentar-Grid)
