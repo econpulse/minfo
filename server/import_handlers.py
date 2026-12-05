@@ -400,6 +400,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             ui.div(
                 ui.span(f"📄 {src.filename}", class_="mi-pill"),
                 ui.span(f"🕒 PDF-Timestamp: {src.pdf_created_at or 'n/a'}", class_="mi-pill"),
+                ui.span(f"📊 Teil 1: {len(doc.part1_market_tables)} Tabellen", class_="mi-pill"),
                 ui.span(f"🏢 Teil 2: {len(doc.part2_companies)} Blöcke", class_="mi-pill"),
                 ui.span(f"🌍 Teil 3: {len(doc.part3_macro_news)} Spalten", class_="mi-pill"),
                 class_="mi-meta-pills",
@@ -558,8 +559,46 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 )
             )
 
+        market_cards = []
+        for tbl in doc.part1_market_tables:
+            table_rows = [
+                ui.tags.tr(
+                    ui.tags.td(r.instrument, style="padding: 3px 8px 3px 0;"),
+                    ui.tags.td(r.value, style="padding: 3px 8px; text-align: right;"),
+                    ui.tags.td(r.change_1d, style="padding: 3px 8px; text-align: right;"),
+                    ui.tags.td(r.change_ytd, style="padding: 3px 0 3px 8px; text-align: right;"),
+                    style="border-bottom: 1px solid #E2E8F0;",
+                )
+                for r in tbl.rows
+            ]
+            market_cards.append(
+                ui.div(
+                    ui.div(
+                        ui.span(tbl.title, class_="mi-block-company"),
+                        ui.div(ui.span(f"{len(tbl.rows)} Werte", class_="mi-badge"), class_="mi-block-badges"),
+                        class_="mi-block-header",
+                    ),
+                    ui.tags.table(
+                        ui.tags.thead(
+                            ui.tags.tr(
+                                ui.tags.th("", style="padding: 4px 8px 4px 0;"),
+                                ui.tags.th(tbl.value_label, style="padding: 4px 8px; text-align: right;"),
+                                ui.tags.th(tbl.change_1d_label, style="padding: 4px 8px; text-align: right;"),
+                                ui.tags.th(tbl.change_ytd_label, style="padding: 4px 0 4px 8px; text-align: right;"),
+                                style="border-bottom: 2px solid #009FE3; font-size: 11.5px; color: #5A687C;",
+                            )
+                        ),
+                        ui.tags.tbody(*table_rows, style="font-size: 12.5px;"),
+                        style="width: 100%; border-collapse: collapse;",
+                    ),
+                    class_="mi-block-card",
+                )
+            )
+
         return ui.div(
-            ui.h4("Teil 2 — Unternehmens-Kommentare", class_="mi-section-heading"),
+            ui.h4("Teil 1 — Marktdaten (Seite 1)", class_="mi-section-heading"),
+            *(market_cards or [ui.p("Keine Marktdaten-Tabellen erkannt.", style="color:#5A687C;")]),
+            ui.h4("Teil 2 — Unternehmens-Kommentare", class_="mi-section-heading", style="margin-top: 20px;"),
             *(company_cards or [ui.p("Keine Unternehmens-Kommentare erkannt.", style="color:#5A687C;")]),
             ui.h4("Teil 3 — Fokus & Makro (News-Spalten)", class_="mi-section-heading", style="margin-top: 20px;"),
             *(macro_cards or [ui.p("Keine Makro-Spalten erkannt.", style="color:#5A687C;")]),

@@ -5,6 +5,7 @@
 
 #let payload = json(bytes(sys.inputs.at("morgeninfo_json")))
 #let src = payload.source
+#let market-tables = payload.at("part1_market_tables", default: ())
 #let companies = payload.part2_companies
 #let macros = payload.part3_macro_news
 
@@ -106,6 +107,56 @@
     #line(length: 100%, stroke: 0.5pt + lukb-black)
   ]
 }
+
+// ============================================================================
+// Teil 1: Marktdaten-Tabellen (Seite 1, klassisches 2x2-Raster)
+// ============================================================================
+#if market-tables.len() > 0 [
+  #section-banner("Aktuelle Marktdaten")
+
+  #let render-classic-table(tbl) = {
+    set par(justify: false)
+    set text(font: font-sans, size: 7.8pt, fill: lukb-black)
+    table(
+      columns: (1fr, auto, auto, auto),
+      stroke: none,
+      inset: (x: 3pt, y: 2.8pt),
+      align: (left, right, right, right),
+      table.header(
+        table.cell(colspan: 4, inset: (x: 0pt, bottom: 3pt))[
+          #grid(
+            columns: (1fr, auto, auto, auto),
+            column-gutter: 6pt,
+            align: (left + bottom, right + bottom, right + bottom, right + bottom),
+            text(font: font-sans-bold, size: 9pt, weight: "bold", fill: lukb-black)[#tbl.title],
+            text(size: 7pt, fill: lukb-black)[#tbl.value_label],
+            text(size: 7pt, fill: lukb-black)[#tbl.change_1d_label],
+            text(size: 7pt, fill: lukb-black)[#tbl.change_ytd_label],
+          )
+          #v(2pt)
+          #line(length: 100%, stroke: 0.7pt + lukb-cyan)
+        ],
+      ),
+      ..tbl.rows.map(r => (
+        [#r.instrument],
+        [#r.value],
+        [#r.change_1d],
+        [#r.change_ytd],
+      )).flatten(),
+    )
+  }
+
+  #grid(
+    columns: (1fr, 1fr),
+    column-gutter: 10mm,
+    row-gutter: 8mm,
+    ..market-tables.map(t => render-classic-table(t)),
+  )
+
+  #if companies.len() > 0 or macros.len() > 0 [
+    #pagebreak(weak: true)
+  ]
+]
 
 // ============================================================================
 // Teil 2: Aktuelle News zu Anlageinstrumenten

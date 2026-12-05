@@ -65,11 +65,33 @@ class MacroNewsBlock(BaseModel):
     source_pages: list[int] = Field(default_factory=list, description="Quellseiten (1-basiert)")
 
 
+class MarketTableRow(BaseModel):
+    """Einzelne Zeile einer Marktdaten-Tabelle auf Seite 1."""
+
+    instrument: str = Field(..., description="Name des Index, Zinssatzes, Währungspaars oder Rohstoffs")
+    value: str = Field(default="", description="Aktueller Stand / Schlusskurs")
+    change_1d: str = Field(default="", description="Veränderung Vortag")
+    change_ytd: str = Field(default="", description="Veränderung YTD")
+
+
+class MarketTableBlock(BaseModel):
+    """Marktdaten-Tabelle aus Teil 1 (Seite 1 des Morgeninfo-PDFs)."""
+
+    id: str = Field(..., description="Stabile Tabellen-ID (z. B. market_01)")
+    order: int = Field(..., ge=1, description="Reihenfolge auf Seite 1")
+    title: str = Field(..., description="Kategorie-Überschrift (z. B. Aktienmärkte, Devisen)")
+    value_label: str = Field(default="Aktuell", description="Spaltenüberschrift für den Stand/Kurs")
+    change_1d_label: str = Field(default="Vortag", description="Spaltenüberschrift für 1T-Veränderung")
+    change_ytd_label: str = Field(default="YTD", description="Spaltenüberschrift für YTD-Veränderung")
+    rows: list[MarketTableRow] = Field(default_factory=list)
+
+
 class MorgeninfoDocument(BaseModel):
     """Gesamtdokument eines importierten LUKB-Morgeninfo."""
 
     schema_version: str = Field(default="1.0")
     id: str = Field(..., description="Eindeutige Dokument-ID (<publication_date>_<sha256[:8]>)")
     source: ImportSourceMetadata
+    part1_market_tables: list[MarketTableBlock] = Field(default_factory=list)
     part2_companies: list[CompanyCommentBlock] = Field(default_factory=list)
     part3_macro_news: list[MacroNewsBlock] = Field(default_factory=list)

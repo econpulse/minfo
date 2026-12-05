@@ -43,6 +43,9 @@ def test_typst_pdf_and_svg_for_template(template_id: str) -> None:
     pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     first_page_text = pdf_doc[0].get_text()
     assert "4. Dezember 2026" in first_page_text or "4. DEZEMBER 2026" in first_page_text
+    assert "Aktienmärkte" in first_page_text
+    assert "SMI" in first_page_text
+    assert "EUR/CHF" in first_page_text
     last_page_text = pdf_doc[-1].get_text()
     assert "Fokus" in last_page_text
     assert "JPM Funds" not in last_page_text

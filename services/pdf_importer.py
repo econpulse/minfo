@@ -24,6 +24,7 @@ from schemas.morgeninfo import (
     MacroNewsBlock,
     MorgeninfoDocument,
 )
+from services.market_table_importer import extract_part1_market_tables
 
 # Geometrie- & Font-Konstanten für A4 (595 x 842 pt)
 _HEADER_LOGO_MAX_Y = 80.0
@@ -685,6 +686,7 @@ def parse_morgeninfo_pdf_bytes(
         imported_at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
         page_sections = _detect_page_sections(doc)
+        market_tables = extract_part1_market_tables(doc)
         companies = _extract_part2_companies(
             doc,
             page_sections,
@@ -710,6 +712,7 @@ def parse_morgeninfo_pdf_bytes(
                 pdf_created_at=pdf_created_at,
                 imported_at=imported_at,
             ),
+            part1_market_tables=market_tables,
             part2_companies=companies,
             part3_macro_news=macro_news,
         )

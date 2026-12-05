@@ -20,6 +20,18 @@ def test_parse_reference_morgeninfo_pdf(tmp_path: Path) -> None:
     assert doc.source.pdf_created_at == "2026-12-04T08:50:12+01:00"
     assert doc.source.page_count == 5
 
+    # Teil 1: Exakt 4 Marktdaten-Tabellen von Seite 1
+    assert len(doc.part1_market_tables) == 4
+    assert [t.title for t in doc.part1_market_tables] == [
+        "Aktienmärkte",
+        "Geld-/Kapitalmärkte",
+        "Devisen",
+        "Nicht-traditionelle",
+    ]
+    assert doc.part1_market_tables[0].rows[0].instrument == "SMI"
+    assert doc.part1_market_tables[2].rows[0].instrument == "EUR/CHF"
+    assert doc.part1_market_tables[3].rows[-1].instrument == "Bitcoin (USD)"
+
     # Teil 2: Exakt 4 Unternehmens-Blöcke
     assert len(doc.part2_companies) == 4
     names = [c.company_name for c in doc.part2_companies]

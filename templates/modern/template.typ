@@ -7,6 +7,7 @@
 
 #let payload = json(bytes(sys.inputs.at("morgeninfo_json")))
 #let src = payload.source
+#let market-tables = payload.at("part1_market_tables", default: ())
 #let companies = payload.part2_companies
 #let macros = payload.part3_macro_news
 
@@ -158,6 +159,58 @@
       #companies.len() Anlageinstrumente · #macros.len() Makro- & Fokus-Beiträge
     ]
   ]
+]
+
+// ============================================================================
+// Teil 1: Kompakte Marktdaten-Karten auf Seite 1 (kombiniert mit Teil 2)
+// ============================================================================
+#if market-tables.len() > 0 [
+  #let delta-color(s) = {
+    let t = str(s).trim()
+    if t.starts-with("-") and not t.starts-with("-0.0") { rgb("#B91C1C") }
+    else if t.ends-with("%") and not t.starts-with("0.0") and not t.starts-with("-0.0") { rgb("#15803D") }
+    else { lukb-text }
+  }
+
+  #let render-modern-market-card(tbl) = {
+    block(
+      width: 100%,
+      fill: white,
+      stroke: (top: 1.5pt + lukb-navy, rest: 0.4pt + lukb-border),
+      radius: (bottom: 4pt),
+      inset: (x: 8pt, y: 6pt),
+      breakable: false,
+    )[
+      #set par(justify: false)
+      #set text(font: font-body, size: 7.4pt, fill: lukb-text)
+      #table(
+        columns: (1fr, auto, auto, auto),
+        stroke: (x, y) => if y == 0 { (bottom: 0.6pt + lukb-cyan) } else { (bottom: 0.3pt + lukb-border) },
+        inset: (x: 3pt, y: 2.2pt),
+        align: (left, right, right, right),
+        table.header(
+          text(font: font-heading, size: 8pt, weight: "bold", fill: lukb-navy)[#tbl.title],
+          text(size: 6.8pt, fill: lukb-muted)[#tbl.value_label],
+          text(size: 6.8pt, fill: lukb-muted)[#tbl.change_1d_label],
+          text(size: 6.8pt, fill: lukb-muted)[#tbl.change_ytd_label],
+        ),
+        ..tbl.rows.map(r => (
+          [#r.instrument],
+          text(weight: "semibold")[#r.value],
+          text(fill: delta-color(r.change_1d))[#r.change_1d],
+          text(fill: delta-color(r.change_ytd))[#r.change_ytd],
+        )).flatten(),
+      )
+    ]
+  }
+
+  #grid(
+    columns: (1fr, 1fr),
+    column-gutter: 8pt,
+    row-gutter: 8pt,
+    ..market-tables.map(t => render-modern-market-card(t)),
+  )
+  #v(14pt)
 ]
 
 // ============================================================================

@@ -7,6 +7,7 @@
 
 #let payload = json(bytes(sys.inputs.at("morgeninfo_json")))
 #let src = payload.source
+#let market-tables = payload.at("part1_market_tables", default: ())
 #let companies = payload.part2_companies
 #let macros = payload.part3_macro_news
 
@@ -143,6 +144,65 @@
   ]
   #v(8pt)
   #line(length: 100%, stroke: 0.5pt + lukb-border)
+]
+
+// ============================================================================
+// Teil 1: Marktdaten im Tufte-Margin-Stil (kombiniert mit Teil 2 auf Seite 1)
+// ============================================================================
+#if market-tables.len() > 0 [
+  #let delta-color(s) = {
+    let t = str(s).trim()
+    if t.starts-with("-") and not t.starts-with("-0.0") { rgb("#B91C1C") }
+    else if t.ends-with("%") and not t.starts-with("0.0") and not t.starts-with("-0.0") { rgb("#15803D") }
+    else { lukb-text }
+  }
+
+  #let render-tufte-table(tbl) = {
+    set par(justify: false)
+    set text(font: font-body, size: 7.2pt, fill: lukb-text)
+    table(
+      columns: (1fr, auto, auto, auto),
+      stroke: (x, y) => if y == 0 { (top: 0.9pt + lukb-navy, bottom: 0.5pt + lukb-border) } else { (bottom: 0.25pt + lukb-border) },
+      inset: (x: 2.5pt, y: 2pt),
+      align: (left, right, right, right),
+      table.header(
+        text(font: font-heading, size: 7.8pt, weight: "bold", fill: lukb-navy)[#tbl.title],
+        text(size: 6.5pt, fill: lukb-muted)[#tbl.value_label],
+        text(size: 6.5pt, fill: lukb-muted)[#tbl.change_1d_label],
+        text(size: 6.5pt, fill: lukb-muted)[#tbl.change_ytd_label],
+      ),
+      ..tbl.rows.map(r => (
+        [#r.instrument],
+        [#r.value],
+        text(fill: delta-color(r.change_1d))[#r.change_1d],
+        text(fill: delta-color(r.change_ytd))[#r.change_ytd],
+      )).flatten(),
+    )
+  }
+
+  #grid(
+    columns: (46mm, 1fr),
+    column-gutter: 8mm,
+    align: (left + top, left + top),
+    [
+      #text(font: font-heading, size: 8.5pt, weight: "bold", fill: lukb-muted)[
+        TEIL 1 · MARKTÜBERBLICK
+      ] \
+      #v(3pt)
+      #text(font: font-body, size: 7.8pt, fill: lukb-muted)[
+        Aktuelle Schlusskurse & Indikationen vom #format-ch-date(src.publication_date)
+      ]
+    ],
+    grid(
+      columns: (1fr, 1fr),
+      column-gutter: 8pt,
+      row-gutter: 8pt,
+      ..market-tables.map(t => render-tufte-table(t)),
+    ),
+  )
+  #v(14pt)
+  #line(length: 100%, stroke: 0.4pt + lukb-border)
+  #v(12pt)
 ]
 
 // ============================================================================
