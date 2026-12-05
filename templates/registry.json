@@ -11,6 +11,11 @@
       "description": "Modernes LUKB-Editorial-Layout mit Navy-Banner, Rating-Badges und Fazit-Callouts."
     },
     {
+      "id": "modern_zweispaltig",
+      "name": "Modern — Executive Zweispaltig (Blockweise)",
+      "description": "Executive-Layout mit durchlaufendem Header-Band und zweispaltigem Kommentar- & Fazit-Fluss pro Block."
+    },
+    {
       "id": "zweispaltig",
       "name": "Modern — Zweispaltig (Magazin-Layout)",
       "description": "Kompaktes zweispaltiges LUKB-Briefing-Layout mit durchlaufendem Spaltenfluss."

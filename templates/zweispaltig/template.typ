@@ -327,9 +327,9 @@
       ]
 
       #if idx < companies.len() - 1 [
-        #v(14pt)
+        #v(14pt, weak: true)
         #line(length: 100%, stroke: 0.4pt + lukb-border)
-        #v(16pt)
+        #v(16pt, weak: true)
       ]
     ]
   ]
@@ -400,7 +400,7 @@
         #render-paragraph(p, accent: lukb-cyan)
       ]
       #if idx < macros.len() - 1 [
-        #v(16pt)
+        #v(16pt, weak: true)
       ]
     ]
   ]

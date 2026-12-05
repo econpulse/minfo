@@ -68,7 +68,7 @@
       inset: (x: 10pt, y: 8pt),
       above: 6pt,
       below: 6pt,
-      breakable: false,
+      breakable: true,
     )[
       #text(font: font-heading, weight: "bold", fill: lukb-navy, size: 9.5pt)[Fazit: ]
       #text(font: font-body, fill: lukb-text, size: 9.5pt)[#rest]
@@ -328,7 +328,7 @@
     ]
 
     #if idx < companies.len() - 1 [
-      #v(12pt)
+      #v(40pt, weak: true)
     ]
   ]
 ]

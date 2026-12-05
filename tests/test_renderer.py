@@ -18,6 +18,7 @@ def test_registry_contains_all_templates() -> None:
     assert {
         "klassisch",
         "modern",
+        "modern_zweispaltig",
         "zweispaltig",
         "haupttext_fazit",
         "dreispaltig",
@@ -27,7 +28,7 @@ def test_registry_contains_all_templates() -> None:
 
 @pytest.mark.parametrize(
     "template_id",
-    ["klassisch", "modern", "zweispaltig", "haupttext_fazit", "dreispaltig", "editorial_tufte"],
+    ["klassisch", "modern", "modern_zweispaltig", "zweispaltig", "haupttext_fazit", "dreispaltig", "editorial_tufte"],
 )
 def test_typst_pdf_and_svg_for_template(template_id: str) -> None:
     doc = parse_morgeninfo_pdf_bytes(FIXTURE_PDF.read_bytes(), filename="LUKB-Morgeninfo.pdf")

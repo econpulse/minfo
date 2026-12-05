@@ -85,7 +85,7 @@ def test_build_isin_charts_for_companies(tmp_path: Path) -> None:
     assert (tmp_path.parent / rel).exists() or (tmp_path / Path(rel).name).exists()
 
 
-@pytest.mark.parametrize("template_id", ["klassisch", "modern", "editorial_tufte", "zweispaltig", "dreispaltig", "haupttext_fazit"])
+@pytest.mark.parametrize("template_id", ["klassisch", "modern", "modern_zweispaltig", "editorial_tufte", "zweispaltig", "dreispaltig", "haupttext_fazit"])
 def test_isin_charts_rendered_in_supported_templates(template_id: str) -> None:
     doc = parse_morgeninfo_pdf_bytes(FIXTURE_PDF.read_bytes(), filename="LUKB-Morgeninfo.pdf")
     pdf_with_charts = compile_morgeninfo_pdf(doc, template_id=template_id, chart_months=12)
