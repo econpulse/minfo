@@ -115,16 +115,18 @@
   fill: lukb-text,
   lang: "de",
   region: "CH",
+  hyphenate: true,
 )
 
 #set par(
-  justify: false,
+  justify: true,
   leading: 0.7em,
   spacing: 0.9em,
 )
 
 // Minimalistischer Editorial-Kopf (Seite 1)
 #block(width: 100%, below: 18pt)[
+  #set par(justify: false)
   #grid(
     columns: (auto, 1fr),
     align: (left + horizon, right + horizon),
@@ -297,6 +299,7 @@
       [
         #if comp.headline != "" [
           #block(below: 6pt, sticky: true)[
+            #set par(justify: false)
             #text(font: font-heading, size: 11.5pt, weight: "bold", fill: lukb-blue)[
               #comp.headline
             ]
@@ -365,6 +368,7 @@
       [
         #if item.headline != "" [
           #block(below: 6pt, sticky: true)[
+            #set par(justify: false)
             #text(font: font-heading, size: 11.5pt, weight: "bold", fill: lukb-blue)[
               #item.headline
             ]
