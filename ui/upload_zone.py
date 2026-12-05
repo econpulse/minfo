@@ -43,6 +43,7 @@ def upload_sidebar_ui() -> ui.Tag:
                         "date": "Datum",
                         "author": "Autor",
                         "company": "Unternehmen",
+                        "keyword": "Schlagwort",
                     },
                     selected="date",
                     width="100%",
@@ -51,13 +52,31 @@ def upload_sidebar_ui() -> ui.Tag:
                 style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;",
             ),
             ui.panel_conditional(
+                "input.filter_mode === 'author' || input.filter_mode === 'company'",
+                ui.div(
+                    ui.input_select(
+                        "filter_sort",
+                        "Sortierung",
+                        choices={
+                            "alpha_asc": "Alphabet (A–Z)",
+                            "alpha_desc": "Alphabet (Z–A)",
+                            "count_desc": "Kommentare (absteigend)",
+                            "count_asc": "Kommentare (aufsteigend)",
+                        },
+                        selected="alpha_asc",
+                        width="100%",
+                    ),
+                    style="margin-bottom: 8px;",
+                ),
+            ),
+            ui.panel_conditional(
                 "input.filter_mode !== 'date'",
                 ui.div(
                     ui.tags.input(
                         id="filter_search",
                         type="search",
                         list="mi-filter-datalist",
-                        placeholder="Autor / Unternehmen / ISIN suchen…",
+                        placeholder="Suchen (z. B. SNB, Fed, Name, ISIN)…",
                         class_="form-control form-control-sm",
                         autocomplete="off",
                         oninput=(

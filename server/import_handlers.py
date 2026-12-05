@@ -17,6 +17,7 @@ from server.state import SessionState
 from services.composer import (
     compose_document_by_author,
     compose_document_by_company,
+    compose_document_by_keyword,
     list_available_authors,
     list_available_companies,
 )
@@ -113,7 +114,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     def _active_filter_mode() -> str:
         try:
             val = input.filter_mode()
-            return str(val) if val in ("date", "author", "company") else "date"
+            return str(val) if val in ("date", "author", "company", "keyword") else "date"
         except Exception:
             return "date"
 
@@ -123,6 +124,17 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             return int(val) if val in ("30", "90", "180") else 30
         except Exception:
             return 30
+
+    def _active_filter_sort() -> str:
+        try:
+            val = input.filter_sort()
+            return (
+                str(val)
+                if val in ("alpha_asc", "alpha_desc", "count_desc", "count_asc")
+                else "alpha_asc"
+            )
+        except Exception:
+            return "alpha_asc"
 
     def _active_filter_date() -> str:
         try:
@@ -149,13 +161,16 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             for a in list_available_authors(days=days):
                 options.append(ui.tags.option(value=a["author"]))
         elif mode == "company":
-            for c in list_available_companies(days=days):
+            for c in list_available_companies(days=days, sort_by=_active_filter_sort()):
                 options.append(
                     ui.tags.option(
                         value=c["company_name"],
                         label=c["isin"] or c["company_name"],
                     )
                 )
+        elif mode == "keyword":
+            for kw in ("SNB", "Fed", "EZB", "Zins", "Inflation", "KI", "Aktienrückkauf", "Dividende"):
+                options.append(ui.tags.option(value=kw))
         return ui.tags.datalist(*options, id="mi-filter-datalist")
 
     @output
@@ -210,6 +225,10 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 doc = compose_document_by_company(value, days=days)
                 if doc is not None:
                     state.current_doc.set(doc)
+        elif mode == "keyword":
+            if value:
+                state.active_filter_value.set(value)
+                state.current_doc.set(compose_document_by_keyword(value, days=days))
 
     @reactive.effect
     @reactive.event(input.selected_import_id)
@@ -229,11 +248,12 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             ui.notification_show(f"Auswahl konnte nicht geladen werden: {exc}", type="error", duration=5)
 
     @reactive.effect
-    @reactive.event(input.filter_mode, input.filter_days, input.filter_date_value)
+    @reactive.event(input.filter_mode, input.filter_days, input.filter_date_value, input.filter_sort)
     def _on_filter_changed() -> None:
         _ = state.imports_version.get()
         mode = _active_filter_mode()
         days = _active_filter_days()
+        sort_by = _active_filter_sort()
         selected_date = _active_filter_date()
         current_val = state.active_filter_value.get()
 
@@ -252,7 +272,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             except Exception:
                 pass
         elif mode == "author":
-            authors = list_available_authors(days=days)
+            authors = list_available_authors(days=days, sort_by=sort_by)
             if not authors:
                 state.current_doc.set(None)
                 return
@@ -260,30 +280,39 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             target = valid_authors.get(current_val.lower(), authors[0]["author"])
             _apply_filter_selection("author", target, days)
         elif mode == "company":
-            companies = list_available_companies(days=days)
+            companies = list_available_companies(days=days, sort_by=sort_by)
             if not companies:
                 state.current_doc.set(None)
                 return
             valid_keys = {c["key"].lower(): c["key"] for c in companies}
             target = valid_keys.get(current_val.lower(), companies[0]["key"])
             _apply_filter_selection("company", target, days)
+        elif mode == "keyword":
+            q = _active_filter_search()
+            if q:
+                _apply_filter_selection("keyword", q, days)
 
     @reactive.effect
     @reactive.event(input.filter_search)
     def _on_filter_search_match() -> None:
-        q = _active_filter_search().lower()
-        if not q:
-            return
+        q = _active_filter_search()
         mode = _active_filter_mode()
         days = _active_filter_days()
+        if mode == "keyword":
+            if q:
+                _apply_filter_selection("keyword", q, days)
+            return
+        q_low = q.lower()
+        if not q_low:
+            return
         if mode == "author":
             for a in list_available_authors(days=days):
-                if a["author"].lower() == q:
+                if a["author"].lower() == q_low:
                     _apply_filter_selection("author", a["author"], days)
                     return
         elif mode == "company":
             for c in list_available_companies(days=days):
-                if c["company_name"].lower() == q or (c["isin"] and c["isin"].lower() == q):
+                if c["company_name"].lower() == q_low or (c["isin"] and c["isin"].lower() == q_low):
                     _apply_filter_selection("company", c["key"], days)
                     return
 
@@ -293,6 +322,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         _ = state.imports_version.get()
         mode = _active_filter_mode()
         days = _active_filter_days()
+        sort_by = _active_filter_sort()
         search_q = _active_filter_search().lower()
         current = state.current_doc.get()
         active_val = state.active_filter_value.get()
@@ -311,8 +341,40 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 ),
             )
 
+        if mode == "keyword":
+            raw_kw = _active_filter_search()
+            if not raw_kw:
+                return ui.p(
+                    f"Geben Sie oben ein Schlagwort ein (z. B. SNB, Fed), um alle Treffer der letzten {days} Tage zusammenzustellen.",
+                    style="font-size: 12.5px; color: #5A687C; margin: 0;",
+                )
+            matched_doc = compose_document_by_keyword(raw_kw, days=days)
+            if matched_doc is None:
+                return ui.p(
+                    f"Keine Treffer für «{raw_kw}» in den letzten {days} Tagen.",
+                    style="font-size: 12.5px; color: #5A687C; margin: 0;",
+                )
+            cards = []
+            for comp in matched_doc.part2_companies:
+                cards.append(
+                    ui.div(
+                        ui.div(comp.company_name, class_="mi-import-date"),
+                        ui.div(f"{comp.publication_date} · {comp.headline}", class_="mi-import-meta"),
+                        class_="mi-import-item active",
+                    )
+                )
+            for macro in matched_doc.part3_macro_news:
+                cards.append(
+                    ui.div(
+                        ui.div(macro.headline or "Makro-Kommentar", class_="mi-import-date"),
+                        ui.div(f"{macro.publication_date} · Fokus & Makro", class_="mi-import-meta"),
+                        class_="mi-import-item active",
+                    )
+                )
+            return ui.div(*cards, class_="mi-import-list")
+
         if mode == "author":
-            authors = list_available_authors(days=days)
+            authors = list_available_authors(days=days, sort_by=sort_by)
             if search_q:
                 authors = [a for a in authors if search_q in a["author"].lower()]
             if not authors:
@@ -332,7 +394,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             return ui.div(*buttons, class_="mi-import-list")
 
         if mode == "company":
-            companies = list_available_companies(days=days)
+            companies = list_available_companies(days=days, sort_by=sort_by)
             if search_q:
                 companies = [
                     c

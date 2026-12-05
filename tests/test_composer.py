@@ -11,6 +11,7 @@ from schemas.morgeninfo import (
 from services.composer import (
     compose_document_by_author,
     compose_document_by_company,
+    compose_document_by_keyword,
     list_available_authors,
     list_available_companies,
 )
@@ -111,3 +112,28 @@ def test_composer_author_and_company_timeframes(tmp_path: Path) -> None:
     assert len(doc_comp.part2_companies) == 2
     assert all(c.publication_date != "" for c in doc_comp.part2_companies)
     assert compile_morgeninfo_pdf(doc_comp, template_id="klassisch").startswith(b"%PDF")
+
+    # Sortierung nach Alphabet und Anzahl Kommentare (auf/ab)
+    assert [a["author"] for a in list_available_authors(days=180, sort_by="alpha_asc", ref_date=ref, base_dir=tmp_path)] == [
+        "Daniel Bosshard",
+        "Marco Estermann",
+    ]
+    assert [a["author"] for a in list_available_authors(days=180, sort_by="alpha_desc", ref_date=ref, base_dir=tmp_path)] == [
+        "Marco Estermann",
+        "Daniel Bosshard",
+    ]
+    assert [a["author"] for a in list_available_authors(days=180, sort_by="count_desc", ref_date=ref, base_dir=tmp_path)] == [
+        "Daniel Bosshard",
+        "Marco Estermann",
+    ]
+    assert [a["author"] for a in list_available_authors(days=180, sort_by="count_asc", ref_date=ref, base_dir=tmp_path)] == [
+        "Marco Estermann",
+        "Daniel Bosshard",
+    ]
+    assert [c["company_name"] for c in list_available_companies(days=180, sort_by="count_desc", ref_date=ref, base_dir=tmp_path)][0] == "Swiss Re"
+
+    # Schlagwort-Suche
+    kw_doc = compose_document_by_keyword("Swiss", days=180, ref_date=ref, base_dir=tmp_path)
+    assert kw_doc is not None
+    assert len(kw_doc.part2_companies) == 2
+    assert compose_document_by_keyword("UNBEKANNTES_WORT", days=180, ref_date=ref, base_dir=tmp_path) is None
