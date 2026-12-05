@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from pathlib import Path
+from services.pdf_importer import _append_or_merge_paragraph, parse_morgeninfo_pdf_bytes
+from services.renderer import compile_morgeninfo_pdf
+
+FIXTURE_PDF = Path(__file__).resolve().parent / "fixtures" / "LUKB-Morgeninfo.pdf"
+
+
+def test_parse_reference_morgeninfo_pdf(tmp_path: Path) -> None:
+    # Simuliere ein ISIN-Logo im Asset-Ordner
+    logos_dir = tmp_path / "logos"
+    logos_dir.mkdir(parents=True, exist_ok=True)
+    (logos_dir / "CH0126881561.svg").write_text("<svg></svg>", encoding="utf-8")
+
+    pdf_bytes = FIXTURE_PDF.read_bytes()
+    doc = parse_morgeninfo_pdf_bytes(pdf_bytes, filename="LUKB-Morgeninfo.pdf", logos_dir=logos_dir)
+
+    assert doc.source.publication_date == "2026-12-04"
+    assert doc.source.pdf_created_at == "2026-12-04T08:50:12+01:00"
+    assert doc.source.page_count == 5
+
+    # Teil 2: Exakt 4 Unternehmens-Blöcke
+    assert len(doc.part2_companies) == 4
+    names = [c.company_name for c in doc.part2_companies]
+    assert names == [
+        "Swiss Re",
+        "Renault",
+        "BP PLC",
+        "JPM Funds - Europe Strategic Value Fund - A",
+    ]
+
+    swiss_re = doc.part2_companies[0]
+    assert swiss_re.isin == "CH0126881561"
+    assert swiss_re.rating == "gut"
+    assert swiss_re.price == "CHF 152.6"
+    assert swiss_re.headline == "Tieferes Gewinnziel 2027"
+    assert swiss_re.author == "Daniel Bosshard"
+    assert swiss_re.logo_asset == "logos/CH0126881561.svg"
+    assert swiss_re.source_pages == [2]
+
+    # BP PLC läuft über Seitenumbruch von Seite 3 auf Seite 4 weiter
+    bp = doc.part2_companies[2]
+    assert bp.isin == "GB0007980591"
+    assert bp.rating == "favorisiert"
+    assert bp.author == "Marco Estermann"
+    assert bp.source_pages == [3, 4]
+    assert "neu eingerichteten Treuhandfonds" in bp.full_text
+    assert len(bp.paragraphs) == 2
+    assert bp.paragraphs[1].startswith("Fazit:")
+    assert "neu eingerichteten Treuhandfonds" in bp.paragraphs[1]
+
+    # Logo-Extraktion: Swiss Re behält bestehendes SVG, Renault & BP PLC werden als PNG extrahiert
+    renault = doc.part2_companies[1]
+    jpm = doc.part2_companies[3]
+    assert swiss_re.logo_asset == "logos/CH0126881561.svg"
+    assert renault.logo_asset == "logos/FR0000131906.png"
+    assert renault.author == "Daniel Bosshard"
+    assert bp.logo_asset == "logos/GB0007980591.png"
+    assert jpm.logo_asset is None
+    assert jpm.author == "Andreas Müller"
+    assert (logos_dir / "FR0000131906.png").read_bytes().startswith(b"\x89PNG")
+    assert (logos_dir / "GB0007980591.png").read_bytes().startswith(b"\x89PNG")
+
+    # Teil 3: Exakt 1 News-Spalte
+    assert len(doc.part3_macro_news) == 1
+    macro = doc.part3_macro_news[0]
+    assert macro.column == "left"
+    assert macro.headline == "Warten auf den US-Arbeitsmarktbericht"
+    assert macro.author == ""
+    assert macro.figure_captions == ["Abbildung 1: ISM-Einkaufsmanagerindizes"]
+    assert macro.source_pages == [5]
+
+    # Keine Fusszeilen, Seitenzahlen, Disclaimer, Seite-1-Tabellen oder Blocksatz-Doppelleerzeichen
+    all_texts = [c.full_text for c in doc.part2_companies] + [m.full_text for m in doc.part3_macro_news]
+    combined = "\n".join(all_texts)
+    assert "Luzerner Kantonalbank AG" not in combined
+    assert "Beratungscenter:" not in combined
+    assert "keine Garantie für die Richtigkeit" not in combined
+    assert "Aktienmärkte" not in combined
+    assert "Abbildung 1:" not in combined
+    assert "  " not in combined
+
+    # Phase-2-Vorbereitung: Typst-Grundgerüst kompiliert direkt aus dem JSON
+    compiled_pdf = compile_morgeninfo_pdf(doc)
+    assert compiled_pdf.startswith(b"%PDF")
+
+
+def test_fazit_cross_page_merge_even_after_period() -> None:
+    paragraphs = [
+        "Erster Absatz über das Unternehmen.",
+        "Fazit: Erster Satz endet genau am Seitenende mit einem Punkt.",
+    ]
+    _append_or_merge_paragraph(
+        paragraphs,
+        "Zweiter Satz des Fazits auf der nächsten Seite.",
+        is_cross_break=True,
+    )
+    assert len(paragraphs) == 2
+    assert paragraphs[1] == (
+        "Fazit: Erster Satz endet genau am Seitenende mit einem Punkt. "
+        "Zweiter Satz des Fazits auf der nächsten Seite."
+    )

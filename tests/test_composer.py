@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+from schemas.morgeninfo import (
+    CompanyCommentBlock,
+    ImportSourceMetadata,
+    MorgeninfoDocument,
+)
+from services.composer import (
+    compose_document_by_author,
+    compose_document_by_company,
+    list_available_authors,
+    list_available_companies,
+)
+from services.renderer import compile_morgeninfo_pdf
+from services.storage import save_import
+
+
+def _make_doc(doc_id: str, pub_date: date, companies: list[tuple[str, str, str]]) -> MorgeninfoDocument:
+    blocks = [
+        CompanyCommentBlock(
+            id=f"comp_{i:02d}",
+            order=i,
+            company_name=name,
+            isin=isin,
+            rating="gut",
+            price="CHF 100.0",
+            headline=f"Headline {name} ({pub_date.isoformat()})",
+            author=author,
+            paragraphs=[f"Kommentar zu {name}.", f"Fazit: Positiv. ({author})"],
+            full_text=f"Headline {name}\n\nKommentar zu {name}.\n\nFazit: Positiv. ({author})",
+            source_pages=[2],
+        )
+        for i, (name, isin, author) in enumerate(companies, start=1)
+    ]
+    return MorgeninfoDocument(
+        id=doc_id,
+        source=ImportSourceMetadata(
+            filename=f"{doc_id}.pdf",
+            sha256="abc123",
+            page_count=2,
+            publication_date=pub_date.isoformat(),
+            pdf_created_at="",
+            imported_at="2026-12-05T10:00:00+01:00",
+        ),
+        part2_companies=blocks,
+        part3_macro_news=[],
+    )
+
+
+def test_composer_author_and_company_timeframes(tmp_path: Path) -> None:
+    ref = date(2026, 12, 5)
+    # 10 Tage alt -> in 30, 90, 180
+    save_import(
+        _make_doc("d10", ref - timedelta(days=10), [("Swiss Re", "CH0126881561", "Daniel Bosshard")]),
+        base_dir=tmp_path,
+    )
+    # 60 Tage alt -> in 90, 180
+    save_import(
+        _make_doc(
+            "d60",
+            ref - timedelta(days=60),
+            [("Swiss Re", "CH0126881561", "Daniel Bosshard"), ("BP PLC", "GB0007980591", "Marco Estermann")],
+        ),
+        base_dir=tmp_path,
+    )
+    # 150 Tage alt -> nur in 180
+    save_import(
+        _make_doc("d150", ref - timedelta(days=150), [("Renault", "FR0000131906", "Daniel Bosshard")]),
+        base_dir=tmp_path,
+    )
+    # 220 Tage alt -> in keinem Fenster
+    save_import(
+        _make_doc("d220", ref - timedelta(days=220), [("Nestle", "CH0038863350", "Andreas Müller")]),
+        base_dir=tmp_path,
+    )
+
+    authors_30 = list_available_authors(days=30, ref_date=ref, base_dir=tmp_path)
+    assert authors_30 == [{"author": "Daniel Bosshard", "count": 1}]
+
+    authors_90 = list_available_authors(days=90, ref_date=ref, base_dir=tmp_path)
+    assert {a["author"]: a["count"] for a in authors_90} == {
+        "Daniel Bosshard": 2,
+        "Marco Estermann": 1,
+    }
+
+    authors_180 = list_available_authors(days=180, ref_date=ref, base_dir=tmp_path)
+    assert {a["author"]: a["count"] for a in authors_180} == {
+        "Daniel Bosshard": 3,
+        "Marco Estermann": 1,
+    }
+
+    # Komposition nach Autor
+    doc_author = compose_document_by_author("Daniel Bosshard", days=180, ref_date=ref, base_dir=tmp_path)
+    assert doc_author is not None
+    assert len(doc_author.part2_companies) == 3
+    assert [c.order for c in doc_author.part2_companies] == [1, 2, 3]
+    assert compile_morgeninfo_pdf(doc_author, template_id="editorial_tufte").startswith(b"%PDF")
+
+    # Komposition nach Unternehmen (ISIN)
+    comps_90 = list_available_companies(days=90, ref_date=ref, base_dir=tmp_path)
+    assert {c["isin"]: c["count"] for c in comps_90} == {
+        "CH0126881561": 2,
+        "GB0007980591": 1,
+    }
+    doc_comp = compose_document_by_company("CH0126881561", days=90, ref_date=ref, base_dir=tmp_path)
+    assert doc_comp is not None
+    assert len(doc_comp.part2_companies) == 2
+    assert compile_morgeninfo_pdf(doc_comp, template_id="klassisch").startswith(b"%PDF")

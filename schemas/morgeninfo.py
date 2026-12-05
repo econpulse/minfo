@@ -1,0 +1,63 @@
+"""
+Pydantic-Datenmodelle für LUKB-Morgeninfo (Phase 1: PDF-Import & JSON-Export).
+"""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+
+class ImportSourceMetadata(BaseModel):
+    """Herkunfts- und Zeitstempel-Metadaten eines importierten Morgeninfo-PDFs."""
+
+    filename: str = Field(..., description="Ursprünglicher Dateiname des PDFs")
+    sha256: str = Field(..., description="SHA-256-Hash des PDF-Binärinhalts")
+    page_count: int = Field(..., ge=1, description="Anzahl Seiten im Quell-PDF")
+    publication_date: str = Field(..., description="Ausgabedatum im ISO-Format (YYYY-MM-DD)")
+    pdf_created_at: str = Field(default="", description="PDF-Erstellungszeitstempel (ISO-8601)")
+    imported_at: str = Field(..., description="Import-Zeitstempel (ISO-8601)")
+
+
+class CompanyCommentBlock(BaseModel):
+    """Einzelner Unternehmens- bzw. Anlageinstrument-Block aus Teil 2."""
+
+    id: str = Field(..., description="Stabile Block-ID innerhalb des Dokuments")
+    order: int = Field(..., ge=1, description="Reihenfolge im Dokument")
+    company_name: str = Field(default="", description="Unternehmens- oder Fondsname")
+    isin: str = Field(default="", description="ISIN des Instruments (auch als künftige Logo-ID)")
+    rating: str = Field(default="", description="LUKB Anlagequalität (z. B. gut, favorisiert)")
+    price: str = Field(default="", description="Aktueller Kurs inkl. Währung")
+    headline: str = Field(default="", description="Überschrift des Kommentars")
+    author: str = Field(default="", description="Autor des Kommentars (falls am Ende des Fazits in Klammern angegeben)")
+    paragraphs: list[str] = Field(default_factory=list, description="Bereinigte Textabsätze")
+    full_text: str = Field(default="", description="Gesamter bereinigter Kommentartext")
+    logo_asset: Optional[str] = Field(
+        default=None,
+        description="Relativer Pfad/Dateiname eines gemappten Logos aus assets/logos/<ISIN>.*",
+    )
+    source_pages: list[int] = Field(default_factory=list, description="Quellseiten (1-basiert)")
+
+
+class MacroNewsBlock(BaseModel):
+    """Einzelner Konjunktur- oder Politik-Kommentar aus Teil 3 (pro News-Spalte)."""
+
+    id: str = Field(..., description="Stabile Block-ID innerhalb des Dokuments")
+    order: int = Field(..., ge=1, description="Reihenfolge im Dokument")
+    column: Literal["left", "right"] = Field(..., description="Spaltenposition im PDF-Layout")
+    headline: str = Field(default="", description="Überschrift des News-Beitrags")
+    author: str = Field(default="", description="Autor des Beitrags (falls am Ende des Fazits in Klammern angegeben)")
+    paragraphs: list[str] = Field(default_factory=list, description="Bereinigte Textabsätze")
+    full_text: str = Field(default="", description="Gesamter bereinigter Kommentartext")
+    figure_captions: list[str] = Field(default_factory=list, description="Herausgefilterte Abbildungslegenden")
+    source_pages: list[int] = Field(default_factory=list, description="Quellseiten (1-basiert)")
+
+
+class MorgeninfoDocument(BaseModel):
+    """Gesamtdokument eines importierten LUKB-Morgeninfo."""
+
+    schema_version: str = Field(default="1.0")
+    id: str = Field(..., description="Eindeutige Dokument-ID (<publication_date>_<sha256[:8]>)")
+    source: ImportSourceMetadata
+    part2_companies: list[CompanyCommentBlock] = Field(default_factory=list)
+    part3_macro_news: list[MacroNewsBlock] = Field(default_factory=list)

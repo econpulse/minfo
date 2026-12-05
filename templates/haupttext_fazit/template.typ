@@ -1,0 +1,349 @@
+// ============================================================================
+// LUKB Morgeninfo — Template "Haupttext & Fazit" (2-spaltig, Typst)
+// Pro Kommentar: Linke Spalte (1.45fr) = Haupttext, Rechte Spalte (1fr) = Fazit.
+// ============================================================================
+
+#let payload = json(bytes(sys.inputs.at("morgeninfo_json")))
+#let src = payload.source
+#let companies = payload.part2_companies
+#let macros = payload.part3_macro_news
+
+#let lukb-navy = rgb("#002855")
+#let lukb-blue = rgb("#005A9C")
+#let lukb-blue-50 = rgb("#E4F4FE")
+#let lukb-cyan = rgb("#009FE3")
+#let lukb-gold = rgb("#C59B27")
+#let lukb-gold-bg = rgb("#FEF9EC")
+#let lukb-text = rgb("#1A2433")
+#let lukb-muted = rgb("#5A687C")
+#let lukb-surface = rgb("#F4F7FA")
+#let lukb-border = rgb("#D6DEE8")
+
+#let font-body = ("Yoga Sans for LUKB Light", "Yoga Sans for LUKB", "Calibri Light", "Calibri", "Arial")
+#let font-heading = ("Yoga Sans for LUKB Medium", "Yoga Sans for LUKB Bold", "Yoga Sans for LUKB", "Calibri", "Arial")
+
+#let format-ch-date(iso) = {
+  if iso == none or iso == "" { return "" }
+  let parts = str(iso).split("-")
+  if parts.len() == 3 {
+    return parts.at(2) + "." + parts.at(1) + "." + parts.at(0)
+  }
+  return str(iso)
+}
+
+#let format-long-date(iso) = {
+  if iso == none or iso == "" { return "" }
+  let months = ("", "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
+  let parts = str(iso).split("-")
+  if parts.len() == 3 {
+    let m = int(parts.at(1))
+    let d = int(parts.at(2))
+    if m >= 1 and m <= 12 {
+      return str(d) + ". " + months.at(m) + " " + parts.at(0)
+    }
+  }
+  return str(iso)
+}
+
+#let resolve-logo-path(p) = {
+  if p == none or p == "" { return none }
+  let s = str(p).trim()
+  if s.starts-with("/") { s } else { "/assets/" + s }
+}
+
+#let is-fazit(p) = {
+  lower(str(p).trim()).starts-with("fazit:")
+}
+
+#let strip-fazit-prefix(p) = {
+  let s = str(p).trim()
+  if lower(s).starts-with("fazit:") {
+    return s.slice(6).trim()
+  }
+  return s
+}
+
+#let render-comment-pair(headline, paragraphs, accent: lukb-cyan) = {
+  let main-paras = paragraphs.filter(p => not is-fazit(p))
+  let fazit-paras = paragraphs.filter(p => is-fazit(p))
+
+  let left-content = [
+    #if headline != "" [
+      #block(below: 5pt, sticky: true)[
+        #set par(justify: false)
+        #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-blue)[
+          #headline
+        ]
+      ]
+    ]
+    #for p in main-paras [
+      #str(p).trim() #parbreak()
+    ]
+  ]
+
+  if fazit-paras.len() == 0 {
+    left-content
+  } else {
+    let right-content = block(
+      width: 100%,
+      fill: lukb-surface,
+      stroke: (top: 2.5pt + accent, rest: 0.5pt + lukb-border),
+      radius: (bottom: 5pt),
+      inset: (x: 10pt, y: 8pt),
+      breakable: true,
+    )[
+      #block(below: 4pt, sticky: true)[
+        #text(font: font-heading, size: 8pt, weight: "bold", fill: lukb-navy)[
+          FAZIT
+        ]
+      ]
+      #set text(font: font-body, size: 9.5pt, fill: lukb-text)
+      #set par(justify: true, leading: 0.62em, spacing: 0.7em)
+      #for fp in fazit-paras [
+        #strip-fazit-prefix(fp) #parbreak()
+      ]
+    ]
+
+    layout(avail => {
+      let gutter = 16pt
+      let usable = avail.width - gutter
+      // Dynamische Spaltenbreiten für möglichst gleiche Höhe (38%..72% links)
+      let lo = usable * 0.38
+      let hi = usable * 0.72
+      for _ in range(7) {
+        let mid = (lo + hi) / 2
+        let h-left = measure(width: mid, left-content).height
+        let h-right = measure(width: usable - mid, right-content).height
+        if h-left > h-right {
+          lo = mid
+        } else {
+          hi = mid
+        }
+      }
+      let w-left = (lo + hi) / 2
+      let w-right = usable - w-left
+
+      grid(
+        columns: (w-left, w-right),
+        column-gutter: gutter,
+        align: (left + top, left + top),
+        left-content,
+        right-content,
+      )
+    })
+  }
+}
+
+#set document(
+  title: "LUKB Morgeninfo (Haupttext & Fazit) — " + format-long-date(src.publication_date),
+  author: ("LUKB Investment Office",),
+)
+
+#set page(
+  paper: "a4",
+  margin: (top: 20mm, bottom: 16mm, left: 14mm, right: 14mm),
+  header-ascent: 6mm,
+  header: context {
+    if counter(page).get().first() > 1 [
+      #set text(font: font-body, size: 7.5pt, fill: lukb-muted)
+      #grid(
+        columns: (auto, 1fr),
+        align: (left + horizon, right + horizon),
+        image("/LUKB-Logo.svg", width: 26mm),
+        [LUKB Morgeninfo · #format-long-date(src.publication_date)],
+      )
+      #v(3pt)
+      #line(length: 100%, stroke: 0.5pt + lukb-border)
+    ]
+  },
+  footer-descent: 5mm,
+  footer: context {
+    set text(font: font-body, size: 7.5pt, fill: lukb-muted)
+    line(length: 100%, stroke: 0.5pt + lukb-border)
+    v(3pt)
+    grid(
+      columns: (1fr, auto),
+      align: (left, right),
+      [Luzerner Kantonalbank AG · Investment Office · #format-ch-date(src.publication_date)],
+      [Seite #counter(page).display("1 von 1", both: true)],
+    )
+  },
+)
+
+#set text(
+  font: font-body,
+  size: 9.5pt,
+  fill: lukb-text,
+  lang: "de",
+  region: "CH",
+)
+
+#set par(
+  justify: true,
+  leading: 0.65em,
+  spacing: 0.85em,
+)
+
+// Kopfbereich Seite 1
+#block(width: 100%, below: 14pt)[
+  #grid(
+    columns: (auto, 1fr),
+    align: (left + horizon, right + horizon),
+    image("/LUKB-Logo.svg", width: 38mm),
+    text(font: font-heading, size: 8pt, fill: lukb-muted)[FINANZANALYSE · TAGESBRIEFING],
+  )
+  #v(6pt)
+  #block(
+    width: 100%,
+    fill: lukb-navy,
+    radius: 5pt,
+    inset: (x: 14pt, y: 11pt),
+    stroke: (bottom: 2.5pt + lukb-cyan),
+  )[
+    #set par(justify: false)
+    #grid(
+      columns: (1fr, auto),
+      align: (left + horizon, right + horizon),
+      [
+        #text(font: font-heading, size: 8pt, fill: lukb-blue-50)[
+          MORGENINFO · #upper(format-long-date(src.publication_date))
+        ] \
+        #v(2pt)
+        #text(font: font-heading, size: 16pt, weight: "bold", fill: white)[
+          Aktuelle Informationen aus der Finanzanalyse
+        ]
+      ],
+      text(font: font-body, size: 8pt, fill: rgb("#CBD5E1"))[
+        #companies.len() Anlageinstrumente \
+        #macros.len() Makro-Beiträge
+      ],
+    )
+  ]
+]
+
+// ============================================================================
+// Teil 2: Anlageinstrumente (Links Haupttext, Rechts Fazit)
+// ============================================================================
+#if companies.len() > 0 [
+  #block(below: 10pt)[
+    #set par(justify: false)
+    #text(font: font-heading, size: 12pt, weight: "bold", fill: lukb-navy)[
+      Anlageinstrumente & Unternehmens-Updates
+    ]
+    #v(2pt)
+    #line(length: 40mm, stroke: 2pt + lukb-cyan)
+  ]
+
+  #for (idx, comp) in companies.enumerate() [
+    #let is-fav = lower(comp.rating) == "favorisiert"
+    #let accent = if is-fav { lukb-gold } else { lukb-cyan }
+    #let badge-bg = if is-fav { lukb-gold-bg } else { lukb-blue-50 }
+    #let badge-fg = if is-fav { rgb("#8A6914") } else { lukb-navy }
+    #let logo-path = resolve-logo-path(comp.at("logo_asset", default: none))
+
+    // Kompakter Unternehmens-Header (sticky mit nachfolgendem Kommentar-Grid)
+    #block(
+      width: 100%,
+      fill: lukb-surface,
+      stroke: (left: 3pt + accent, rest: 0.4pt + lukb-border),
+      radius: (right: 4pt),
+      inset: (x: 11pt, y: 6pt),
+      below: 7pt,
+      breakable: false,
+      sticky: true,
+    )[
+      #set par(justify: false)
+      #grid(
+        columns: (1fr, auto),
+        align: (left + horizon, right + horizon),
+        column-gutter: 10pt,
+        [
+          #if logo-path != none [
+            #box(baseline: 20%, inset: (right: 8pt))[
+              #image(logo-path, height: 9mm, fit: "contain")
+            ]
+          ]
+          #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-navy)[
+            #comp.company_name
+          ]
+          #if comp.isin != "" or comp.price != "" [
+            #h(8pt)
+            #text(font: font-body, size: 8pt, fill: lukb-muted)[
+              #if comp.isin != "" [ISIN: #comp.isin]
+              #if comp.isin != "" and comp.price != "" [ · ]
+              #if comp.price != "" [Kurs: #comp.price]
+            ]
+          ]
+        ],
+        [
+          #if comp.rating != "" [
+            #box(
+              fill: badge-bg,
+              stroke: 0.5pt + accent,
+              radius: 999pt,
+              inset: (x: 8pt, y: 2.5pt),
+            )[
+              #text(font: font-heading, size: 7.5pt, weight: "bold", fill: badge-fg)[
+                Anlagequalität: #comp.rating
+              ]
+            ]
+          ]
+        ],
+      )
+    ]
+
+    #render-comment-pair(comp.headline, comp.paragraphs, accent: accent)
+
+    #if idx < companies.len() - 1 [
+      #v(14pt)
+      #line(length: 100%, stroke: 0.4pt + lukb-border)
+      #v(12pt)
+    ]
+  ]
+]
+
+// ============================================================================
+// Teil 3: Fokus & Makro (Links Haupttext, Rechts Fazit)
+// ============================================================================
+#if macros.len() > 0 [
+  #if companies.len() > 0 [
+    #pagebreak(weak: true)
+  ]
+
+  #block(below: 10pt)[
+    #set par(justify: false)
+    #text(font: font-heading, size: 12pt, weight: "bold", fill: lukb-navy)[
+      Fokus & Makro — Konjunktur und Politik
+    ]
+    #v(2pt)
+    #line(length: 40mm, stroke: 2pt + lukb-cyan)
+  ]
+
+  #for (idx, item) in macros.enumerate() [
+    #render-comment-pair(item.headline, item.paragraphs, accent: lukb-cyan)
+    #if idx < macros.len() - 1 [
+      #v(14pt)
+      #line(length: 100%, stroke: 0.4pt + lukb-border)
+      #v(12pt)
+    ]
+  ]
+
+  #v(1fr)
+  #block(
+    width: 100%,
+    fill: lukb-surface,
+    stroke: 0.4pt + lukb-border,
+    radius: 4pt,
+    inset: 9pt,
+    breakable: false,
+    above: 14pt,
+  )[
+    #set par(justify: false, leading: 0.45em, spacing: 0.4em)
+    #text(font: font-heading, size: 7.5pt, weight: "bold", fill: lukb-navy)[
+      Beratungscenter: Tel. +41 (0) 844 822 811 · info\@lukb.ch · lukb.ch · Luzerner Kantonalbank AG, Pilatusstrasse 12, 6003 Luzern
+    ] \
+    #text(font: font-body, size: 6pt, fill: lukb-muted)[
+      Die in diesem Dokument verwendeten Informationen stammen aus Quellen, welche die Luzerner Kantonalbank AG als zuverlässig erachtet. Trotz sorgfältiger Bearbeitung übernimmt die LUKB keine Garantie für die Richtigkeit und Vollständigkeit dieser Veröffentlichung und der dargestellten Informationen. Die Publikation hat ausschliesslich informativen Charakter und ersetzt keinesfalls die persönliche Beratung durch unsere Kundenberater vor einem allfälligen Anlage- oder anderen Entscheid. Die Informationen können sich jederzeit und ohne vorherige Ankündigung ändern.
+    ]
+  ]
+]

@@ -1,0 +1,349 @@
+/* ============================================================================
+   LUKB-Morgeninfo — Rudimentäres Dashboard & PDF-Importer Stylesheet
+   Corporate Design (analog Article-Editor):
+     - Navy: #002855 | Blue: #005A9C | Cyan: #009FE3 | Surface: #F4F7FA
+   ============================================================================ */
+
+:root {
+  --lukb-navy: #002855;
+  --lukb-blue: #005A9C;
+  --lukb-cyan: #009FE3;
+  --lukb-text: #1A2433;
+  --lukb-muted: #5A687C;
+  --lukb-surface: #F4F7FA;
+  --lukb-border: #D6DEE8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Yoga Sans for LUKB Light", "Segoe UI", Calibri, Arial, sans-serif;
+  background: var(--lukb-surface);
+  color: var(--lukb-text);
+}
+
+.mi-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px;
+  background: var(--lukb-navy);
+  color: #FFFFFF;
+  border-bottom: 3px solid var(--lukb-cyan);
+}
+
+.mi-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mi-brand-logo {
+  height: 26px;
+  filter: brightness(0) invert(1);
+}
+
+.mi-brand-title {
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: 0.2px;
+}
+
+.mi-brand-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 159, 227, 0.22);
+  border: 1px solid rgba(0, 159, 227, 0.55);
+  color: #E4F4FE;
+}
+
+.mi-shell {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 20px;
+  padding: 20px;
+  min-height: calc(100vh - 55px);
+}
+
+@media (max-width: 960px) {
+  .mi-shell {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mi-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mi-panel {
+  background: #FFFFFF;
+  border: 1px solid var(--lukb-border);
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: 0 1px 3px rgba(0, 40, 85, 0.05);
+}
+
+.mi-panel-title {
+  margin: 0 0 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lukb-navy);
+}
+
+/* Dropzone */
+.mi-dropzone {
+  border: 2px dashed var(--lukb-blue);
+  border-radius: 10px;
+  background: #F8FBFF;
+  padding: 24px 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.mi-dropzone:hover,
+.mi-dropzone.is-dragover {
+  background: #E8F4FD;
+  border-color: var(--lukb-cyan);
+}
+
+.mi-dropzone.is-dragover {
+  transform: scale(1.01);
+}
+
+.mi-dropzone-icon {
+  font-size: 28px;
+  margin-bottom: 6px;
+}
+
+.mi-dropzone-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lukb-navy);
+  margin-bottom: 4px;
+}
+
+.mi-dropzone-hint {
+  font-size: 12px;
+  color: var(--lukb-muted);
+}
+
+.mi-hidden-file-input {
+  margin-top: 10px;
+}
+
+.mi-hidden-file-input .form-group {
+  margin-bottom: 0;
+}
+
+/* Saved Imports List */
+.mi-import-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.mi-import-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--lukb-border);
+  border-radius: 8px;
+  background: #FFFFFF;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.mi-import-item:hover {
+  border-color: var(--lukb-cyan);
+  background: #F8FBFF;
+}
+
+.mi-import-item.active {
+  border-color: var(--lukb-navy);
+  background: #EEF6FC;
+  border-left: 4px solid var(--lukb-navy);
+}
+
+.mi-import-date {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lukb-navy);
+}
+
+.mi-import-meta {
+  font-size: 11.5px;
+  color: var(--lukb-muted);
+  margin-top: 2px;
+}
+
+/* Main Dashboard */
+.mi-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mi-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mi-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.mi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--lukb-surface);
+  border: 1px solid var(--lukb-border);
+  color: var(--lukb-text);
+}
+
+.mi-section-heading {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--lukb-navy);
+  margin: 4px 0 10px 0;
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--lukb-border);
+}
+
+.mi-block-card {
+  background: #FFFFFF;
+  border: 1px solid var(--lukb-border);
+  border-left: 4px solid var(--lukb-blue);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+
+.mi-block-card.is-macro {
+  border-left-color: var(--lukb-cyan);
+}
+
+.mi-block-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.mi-block-company {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--lukb-navy);
+}
+
+.mi-block-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mi-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #EEF6FC;
+  color: var(--lukb-navy);
+  border: 1px solid #CBE3F5;
+}
+
+.mi-block-headline {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lukb-blue);
+  margin-bottom: 8px;
+}
+
+.mi-block-para {
+  font-size: 13.5px;
+  line-height: 1.55;
+  margin: 0 0 8px 0;
+}
+
+.mi-block-para:last-child {
+  margin-bottom: 0;
+}
+
+.mi-json-pre {
+  background: #0F172A;
+  color: #E2E8F0;
+  padding: 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 68vh;
+  overflow: auto;
+  margin: 0;
+}
+
+.mi-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mi-template-select .form-group {
+  margin-bottom: 0;
+}
+
+.mi-typst-viewport {
+  background: #E8EEF5;
+  border: 1px solid var(--lukb-border);
+  border-radius: 8px;
+  padding: 20px;
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  max-height: 75vh;
+  overflow-y: auto;
+}
+
+.mi-typst-page {
+  background: #FFFFFF;
+  box-shadow: 0 4px 16px rgba(0, 40, 85, 0.14);
+  border-radius: 4px;
+  width: 100%;
+  max-width: 720px;
+  overflow: hidden;
+}
+
+.mi-typst-page svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.mi-typst-page-label {
+  font-size: 11px;
+  color: var(--lukb-muted);
+  text-align: right;
+  margin-bottom: 4px;
+}
+

@@ -1,0 +1,34 @@
+{
+  "templates": [
+    {
+      "id": "klassisch",
+      "name": "Klassisch (Original-Layout)",
+      "description": "Nachbildung des klassischen LUKB-Morgeninfo-Layouts für Teil 2 und Teil 3."
+    },
+    {
+      "id": "modern",
+      "name": "Modern (Executive-Layout)",
+      "description": "Modernes LUKB-Editorial-Layout mit Navy-Banner, Rating-Badges und Fazit-Callouts."
+    },
+    {
+      "id": "zweispaltig",
+      "name": "Modern — Zweispaltig (Magazin-Layout)",
+      "description": "Kompaktes zweispaltiges LUKB-Briefing-Layout mit durchlaufendem Spaltenfluss."
+    },
+    {
+      "id": "haupttext_fazit",
+      "name": "Modern — Haupttext & Fazit (2-spaltig)",
+      "description": "Jeder Kommentar zweispaltig: Haupttext links, abgesetztes Fazit rechts."
+    },
+    {
+      "id": "dreispaltig",
+      "name": "Modern — Dreispaltig (Zeitungslayout)",
+      "description": "Dichtes dreispaltiges Briefing-Layout im Finanzzeitungs-Stil."
+    },
+    {
+      "id": "editorial_tufte",
+      "name": "Editorial — Margin-Notes (Tufte-Stil)",
+      "description": "Grosszügiges Editorial-Layout mit linker Marginalspalte für Metadaten & Logos."
+    }
+  ]
+}
