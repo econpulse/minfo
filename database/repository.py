@@ -9,11 +9,12 @@ import logging
 import math
 import threading
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
 
-from config import is_mssql_configured
+from config import TIMESERIES_PARQUET_PATH, is_mssql_configured
 from database.connection import Base, engine, get_db_session
 from database.models import TimeSeriesModel
 
@@ -130,19 +131,128 @@ def ensure_timeseries_db_initialized() -> None:
         _DB_INITIALIZED = True
 
 
+def _query_timeseries_from_parquet(
+    parquet_path: Path,
+    upper_map: dict[str, str],
+    start_dt: date | None,
+    end_dt: date | None,
+) -> dict[str, dict[str, Any]]:
+    """
+    Liest Zeitreihen direkt aus einer Parquet-Datei (Spalten u. a. `isin`, `date`, `value`,
+    optional `name`). Gibt nur Treffer für tatsächlich vorhandene ISINs zurück.
+    """
+    try:
+        import pyarrow as pa
+        import pyarrow.compute as pc
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        logger.warning("pyarrow nicht installiert – Parquet-Datei %s kann nicht gelesen werden: %s", parquet_path, exc)
+        return {}
+
+    try:
+        pf = pq.ParquetFile(parquet_path)
+        col_lookup = {name.strip().lower(): name for name in pf.schema_arrow.names}
+        isin_col = col_lookup.get("isin") or col_lookup.get("ticker")
+        date_col = col_lookup.get("date")
+        value_col = col_lookup.get("value")
+        name_col = col_lookup.get("name")
+
+        if not (isin_col and date_col and value_col):
+            logger.warning(
+                "Parquet-Datei %s fehlen erwartete Spalten (isin/date/value); vorhanden: %s",
+                parquet_path,
+                pf.schema_arrow.names,
+            )
+            return {}
+
+        cols_to_read = [isin_col, date_col, value_col]
+        if name_col:
+            cols_to_read.append(name_col)
+
+        table = pf.read(columns=cols_to_read)
+        if table.num_rows == 0:
+            return {}
+
+        # Case-insensitiver ISIN-Filter direkt in Arrow C++
+        isin_str = pc.utf8_trim_whitespace(pc.cast(table[isin_col], pa.string()))
+        isin_upper = pc.utf8_upper(isin_str)
+        mask = pc.is_in(isin_upper, value_set=pa.array(list(upper_map.keys()), type=pa.string()))
+        filtered = table.filter(mask)
+        if filtered.num_rows == 0:
+            return {}
+
+        data_dict = filtered.to_pydict()
+    except Exception as exc:
+        logger.warning("Fehler beim Lesen der Parquet-Datei %s: %s", parquet_path, exc)
+        return {}
+
+    isins_list = data_dict.get(isin_col, [])
+    dates_list = data_dict.get(date_col, [])
+    values_list = data_dict.get(value_col, [])
+    names_list = data_dict.get(name_col, []) if name_col else [None] * len(isins_list)
+
+    by_upper: dict[str, dict[date, float]] = {}
+    meta_by_upper: dict[str, tuple[str, str]] = {}
+
+    for raw_isin, raw_dt, raw_val, raw_name in zip(isins_list, dates_list, values_list, names_list):
+        if raw_isin is None or raw_val is None:
+            continue
+        try:
+            fval = float(raw_val)
+            if math.isnan(fval) or math.isinf(fval):
+                continue
+        except (TypeError, ValueError):
+            continue
+
+        dt = parse_flexible_date(raw_dt)
+        if dt is None:
+            continue
+        if start_dt is not None and dt < start_dt:
+            continue
+        if end_dt is not None and dt > end_dt:
+            continue
+
+        isin_clean = str(raw_isin).strip()
+        u_key = isin_clean.upper()
+        name_clean = str(raw_name or "").strip()
+
+        if u_key not in by_upper:
+            by_upper[u_key] = {}
+            meta_by_upper[u_key] = (isin_clean, name_clean)
+        elif not meta_by_upper[u_key][1] and name_clean:
+            meta_by_upper[u_key] = (meta_by_upper[u_key][0], name_clean)
+
+        by_upper[u_key][dt] = fval
+
+    result: dict[str, dict[str, Any]] = {}
+    for u_key, req_ticker in upper_map.items():
+        if u_key in by_upper and by_upper[u_key]:
+            db_ticker, db_name = meta_by_upper[u_key]
+            sorted_pts = sorted(by_upper[u_key].items(), key=lambda x: x[0])
+            entry = {
+                "ticker": db_ticker,
+                "name": db_name or db_ticker,
+                "points": sorted_pts,
+            }
+            result[req_ticker] = entry
+            result[u_key] = entry
+
+    return result
+
+
 def query_timeseries_data(
     tickers: list[str],
     start_date: str | date | None = None,
     end_date: str | date | None = None,
+    parquet_path: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     """
-    Liest Zeitreihen aus `ts_db` (Spalten: ticker, date, name, value) im Long-Format.
+    Liest Zeitreihen primär aus `Zeitreihen.parquet` (falls vorhanden),
+    andernfalls aus `ts_db` (Spalten: ticker, date, name, value) im Long-Format.
     Geeignet sowohl für klassische Ticker (z. B. `SMI`) als auch für ISIN-IDs (`CH0126881561`).
     Gibt ein Dictionary zurück, indiziert über die angefragte ID (Case-Insensitive Match):
     `{ "CH0126881561": {"ticker": "CH0126881561", "name": "Swiss Re AG", "points": [(date, float), ...]} }`
     """
-    ensure_timeseries_db_initialized()
-
     cleaned = [str(t).strip() for t in tickers if t and str(t).strip()]
     if not cleaned:
         return {}
@@ -152,6 +262,12 @@ def query_timeseries_data(
     end_dt = parse_flexible_date(end_date)
     if start_dt is not None and end_dt is not None and start_dt > end_dt:
         return {}
+
+    target_parquet = parquet_path if parquet_path is not None else TIMESERIES_PARQUET_PATH
+    if target_parquet.exists() and target_parquet.is_file():
+        return _query_timeseries_from_parquet(target_parquet, upper_map, start_dt, end_dt)
+
+    ensure_timeseries_db_initialized()
 
     # MSSQL DATETIME/DATE-Kompatibilität
     if start_dt is not None and start_dt < date(1753, 1, 1):

@@ -93,3 +93,58 @@ def test_isin_charts_rendered_in_supported_templates(template_id: str) -> None:
     pdf_doc_no_charts = pymupdf.open(stream=pdf_no_charts, filetype="pdf")
     full_text_no_charts = "\n".join(page.get_text() for page in pdf_doc_no_charts)
     assert "12M-Kursverlauf" not in full_text_no_charts
+
+
+def test_query_timeseries_from_parquet(tmp_path: Path) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    parquet_file = tmp_path / "Zeitreihen.parquet"
+    table = pa.table(
+        {
+            "isin": ["CH0126881561", "CH0126881561", "CH0126881561", "OTHER_ISIN"],
+            "date": [
+                date(2025, 11, 1),
+                date(2026, 6, 1),
+                date(2026, 12, 1),
+                date(2026, 6, 1),
+            ],
+            "value": [120.0, 135.0, 150.0, 99.0],
+            "currency": ["CHF", "CHF", "CHF", "EUR"],
+        }
+    )
+    pq.write_table(table, parquet_file)
+
+    res = query_timeseries_data(
+        ["ch0126881561", "FR0000131906"],
+        start_date="2025-12-04",
+        end_date="2026-12-04",
+        parquet_path=parquet_file,
+    )
+    assert "CH0126881561" in res
+    assert [p[1] for p in res["CH0126881561"]["points"]] == [135.0, 150.0]
+    # FR0000131906 ist nicht in Zeitreihen.parquet -> kein Fallback auf SQLite-Dummy-Daten
+    assert "FR0000131906" not in res
+
+
+def test_parquet_missing_isin_renders_no_chart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import database.repository as repo
+
+    parquet_file = tmp_path / "Zeitreihen.parquet"
+    table = pa.table(
+        {
+            "isin": ["CH0126881561", "CH0126881561", "CH0126881561"],
+            "date": [date(2026, 1, 15), date(2026, 6, 15), date(2026, 12, 1)],
+            "value": [120.0, 140.0, 152.6],
+        }
+    )
+    pq.write_table(table, parquet_file)
+    monkeypatch.setattr(repo, "TIMESERIES_PARQUET_PATH", parquet_file)
+
+    doc = parse_morgeninfo_pdf_bytes(FIXTURE_PDF.read_bytes(), filename="LUKB-Morgeninfo.pdf")
+    pdf_bytes = compile_morgeninfo_pdf(doc, template_id="klassisch", chart_months=12)
+    pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    full_text = "\n".join(page.get_text() for page in pdf_doc)
+    assert full_text.count("12M-Kursverlauf") == 1

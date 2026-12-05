@@ -32,6 +32,9 @@ def _resolve_typst_cache_dir() -> Path:
 
 
 TYPST_CACHE_DIR = _resolve_typst_cache_dir()
+TIMESERIES_PARQUET_PATH = Path(
+    os.getenv("MORGENINFO_TIMESERIES_PARQUET", str(BASE_DIR / "Zeitreihen.parquet"))
+).resolve()
 
 for _dir in (DATA_DIR, IMPORTS_DIR, ASSETS_DIR, LOGOS_DIR, TEMPLATES_DIR, WWW_DIR, FONTS_DIR, TYPST_CACHE_DIR):
     _dir.mkdir(parents=True, exist_ok=True)
