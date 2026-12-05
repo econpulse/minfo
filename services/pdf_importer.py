@@ -14,7 +14,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 import pymupdf
 
 from config import ASSETS_DIR, LOGOS_DIR
@@ -743,6 +743,7 @@ def import_pdf_or_zip_batch(
     files: list[tuple[str, bytes]],
     logos_dir: Path | None = None,
     extract_logos: bool = True,
+    on_progress: Callable[[int, int, str], None] | None = None,
 ) -> BulkImportResult:
     """
     Verarbeitet eine Liste hochgeladener Dateien (.pdf oder .zip mit PDFs).
@@ -752,22 +753,12 @@ def import_pdf_or_zip_batch(
     before_isins = _snapshot_logo_isins(target_logos_dir) if extract_logos else set()
     result = BulkImportResult()
 
-    def _process_single_pdf(name: str, data: bytes) -> None:
-        try:
-            doc = parse_morgeninfo_pdf_bytes(
-                data,
-                filename=name,
-                logos_dir=target_logos_dir,
-                extract_logos=extract_logos,
-            )
-            result.documents.append(doc)
-        except Exception as exc:
-            result.errors.append(f"{name}: {exc}")
-
+    # Zuerst alle PDF-Einträge (inkl. aus ZIPs) sammeln, damit Gesamtanzahl für den Fortschritt bekannt ist
+    pdf_entries: list[tuple[str, bytes]] = []
     for orig_name, raw_bytes in files:
         suffix = Path(orig_name).suffix.lower()
         if suffix == ".pdf":
-            _process_single_pdf(Path(orig_name).name, raw_bytes)
+            pdf_entries.append((Path(orig_name).name, raw_bytes))
         elif suffix == ".zip":
             try:
                 with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
@@ -782,12 +773,34 @@ def import_pdf_or_zip_batch(
                         result.errors.append(f"{orig_name}: Keine PDF-Dateien im ZIP-Archiv gefunden.")
                         continue
                     for member in pdf_members:
-                        member_name = Path(member.filename).name
-                        _process_single_pdf(member_name, zf.read(member.filename))
+                        pdf_entries.append((Path(member.filename).name, zf.read(member.filename)))
             except zipfile.BadZipFile:
                 result.errors.append(f"{orig_name}: Ungültiges oder beschädigtes ZIP-Archiv.")
         else:
             result.errors.append(f"{orig_name}: Nicht unterstütztes Format (erlaubt: .pdf, .zip).")
+
+    total = len(pdf_entries)
+    for idx, (name, data) in enumerate(pdf_entries, start=1):
+        if on_progress is not None:
+            try:
+                on_progress(idx - 1, total, name)
+            except Exception:
+                pass
+        try:
+            doc = parse_morgeninfo_pdf_bytes(
+                data,
+                filename=name,
+                logos_dir=target_logos_dir,
+                extract_logos=extract_logos,
+            )
+            result.documents.append(doc)
+        except Exception as exc:
+            result.errors.append(f"{name}: {exc}")
+        if on_progress is not None:
+            try:
+                on_progress(idx, total, name)
+            except Exception:
+                pass
 
     if extract_logos:
         after_isins = _snapshot_logo_isins(target_logos_dir)

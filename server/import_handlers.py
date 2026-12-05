@@ -81,9 +81,32 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             return
 
         try:
-            batch_res = await asyncio.to_thread(import_pdf_or_zip_batch, batch_files)
-            for doc in batch_res.documents:
-                await asyncio.to_thread(save_import, doc)
+            loop = asyncio.get_running_loop()
+            with ui.Progress(min=0, max=1) as progress:
+                progress.set(0.0, message="PDFs werden vorbereitet…")
+
+                def _on_progress(done: int, total: int, current_name: str) -> None:
+                    frac = (done / total) * 0.85 if total > 0 else 0.0
+                    loop.call_soon_threadsafe(
+                        progress.set,
+                        frac,
+                        "PDFs werden analysiert…",
+                        f"{done} / {total}: {current_name}",
+                    )
+
+                batch_res = await asyncio.to_thread(
+                    import_pdf_or_zip_batch,
+                    batch_files,
+                    on_progress=_on_progress,
+                )
+                doc_count = len(batch_res.documents)
+                for idx, doc in enumerate(batch_res.documents, start=1):
+                    progress.set(
+                        0.85 + (idx / max(doc_count, 1)) * 0.15,
+                        message="Speichere & indexiere Ausgaben…",
+                        detail=f"{idx} / {doc_count}: {doc.source.filename}",
+                    )
+                    await asyncio.to_thread(save_import, doc)
 
             all_errors = pre_errors + batch_res.errors
             if batch_res.documents:
