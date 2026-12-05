@@ -78,13 +78,13 @@ def render_compact_line_chart_svg(
     lo, mid, hi = _nice_y_bounds(min(raw_vals), max(raw_vals))
     y_span = max(hi - lo, 1e-9)
 
-    # SVG-Geometrie (optimiert für 42-46mm Marginal-/Infospalte)
-    vb_w = 220.0
-    vb_h = 112.0
-    plot_l = 36.0
-    plot_r = 213.0
-    plot_t = 20.0
-    plot_b = 90.0
+    # SVG-Geometrie (optimiert für kompakte Spalten mit gut lesbarer Beschriftung)
+    vb_w = 210.0
+    vb_h = 124.0
+    plot_l = 42.0
+    plot_r = 204.0
+    plot_t = 22.0
+    plot_b = 98.0
     plot_w = plot_r - plot_l
     plot_h = plot_b - plot_t
 
@@ -108,11 +108,11 @@ def render_compact_line_chart_svg(
         dash = "" if idx == 2 else ' stroke-dasharray="2,2"'
         grid_svg.append(
             f'<line x1="{plot_l}" y1="{py:.1f}" x2="{plot_r}" y2="{py:.1f}" '
-            f'stroke="{stroke_col}" stroke-width="0.75"{dash}/>'
+            f'stroke="{stroke_col}" stroke-width="0.8"{dash}/>'
         )
         grid_svg.append(
-            f'<text x="{plot_l - 4:.1f}" y="{py + 3:.1f}" text-anchor="end" '
-            f'font-family="{_FONT_STACK}" font-size="8.2" fill="#5A687C">'
+            f'<text x="{plot_l - 5:.1f}" y="{py + 3.5:.1f}" text-anchor="end" '
+            f'font-family="{_FONT_STACK}" font-size="10.8" fill="#475569">'
             f'{html.escape(_format_ch_value(val))}</text>'
         )
 
@@ -124,8 +124,8 @@ def render_compact_line_chart_svg(
         (last_date.strftime("%m/%y"), plot_r, "end"),
     ]
     x_svg = [
-        f'<text x="{lx:.1f}" y="{plot_b + 13:.1f}" text-anchor="{anchor}" '
-        f'font-family="{_FONT_STACK}" font-size="8.2" fill="#5A687C">{html.escape(lbl)}</text>'
+        f'<text x="{lx:.1f}" y="{plot_b + 16:.1f}" text-anchor="{anchor}" '
+        f'font-family="{_FONT_STACK}" font-size="10.8" fill="#475569">{html.escape(lbl)}</text>'
         for lbl, lx, anchor in x_labels
     ]
 
@@ -133,15 +133,15 @@ def render_compact_line_chart_svg(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(vb_w)} {int(vb_h)}" '
         f'width="{int(vb_w)}" height="{int(vb_h)}">'
         f'<rect x="0" y="0" width="{int(vb_w)}" height="{int(vb_h)}" fill="none"/>'
-        f'<text x="{plot_l}" y="11" text-anchor="start" font-family="{_FONT_STACK}" '
-        f'font-size="8.8" font-weight="600" fill="#5A687C">{html.escape(period_label)}</text>'
-        f'<text x="{plot_r}" y="11" text-anchor="end" font-family="{_FONT_STACK}" '
-        f'font-size="9.2" font-weight="700" fill="{perf_color}">{html.escape(perf_text)}</text>'
+        f'<text x="{plot_l}" y="13" text-anchor="start" font-family="{_FONT_STACK}" '
+        f'font-size="11.2" font-weight="600" fill="#475569">{html.escape(period_label)}</text>'
+        f'<text x="{plot_r}" y="13" text-anchor="end" font-family="{_FONT_STACK}" '
+        f'font-size="11.6" font-weight="700" fill="{perf_color}">{html.escape(perf_text)}</text>'
         + "".join(grid_svg)
         + f'<polygon points="{area_points}" fill="{fill_color}" fill-opacity="0.11"/>'
         + f'<polyline points="{poly_points}" fill="none" stroke="{line_color}" '
-          f'stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>'
-        + f'<circle cx="{last_x}" cy="{last_y}" r="2.5" fill="{line_color}" '
+          f'stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>'
+        + f'<circle cx="{last_x}" cy="{last_y}" r="2.8" fill="{line_color}" '
           f'stroke="#FFFFFF" stroke-width="0.9"/>'
         + "".join(x_svg)
         + "</svg>"

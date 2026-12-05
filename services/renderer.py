@@ -6,6 +6,8 @@ druckfertigen PDFs oder seitenweisen SVGs für die Live-Vorschau.
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import hashlib
 import json
 import shutil
 import threading
@@ -20,6 +22,10 @@ from services.pdf_importer import resolve_isin_logo_asset
 
 _COMPILER_CACHE: dict[str, tuple[float, typst.Compiler]] = {}
 _COMPILER_LOCK = threading.RLock()
+_RENDER_CACHE_LOCK = threading.Lock()
+_PDF_RENDER_CACHE: OrderedDict[str, bytes] = OrderedDict()
+_SVG_RENDER_CACHE: OrderedDict[str, list[str]] = OrderedDict()
+_RENDER_CACHE_MAX_SIZE = 32
 
 DEFAULT_TEMPLATE_ID = "klassisch"
 DEFAULT_CHART_MONTHS = 12
@@ -49,8 +55,25 @@ def _get_font_paths() -> list[Path]:
     return paths
 
 
+def _sync_dir_incremental(src_dir: Path, dst_dir: Path) -> None:
+    """Kopiert nur neue oder geänderte Dateien inkrementell (vermeidet teures copytree bei jedem Render)."""
+    if not src_dir.exists():
+        return
+    for src_file in src_dir.rglob("*"):
+        if not src_file.is_file():
+            continue
+        rel = src_file.relative_to(src_dir)
+        dst_file = dst_dir / rel
+        try:
+            if not dst_file.exists() or dst_file.stat().st_mtime < src_file.stat().st_mtime:
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_file, dst_file)
+        except OSError:
+            continue
+
+
 def _prepare_typst_workdir(template_id: str = DEFAULT_TEMPLATE_ID) -> tuple[Path, float]:
-    """Synchronisiert Template, LUKB-Logo und Asset-Ordner in das Typst-Arbeitsverzeichnis."""
+    """Synchronisiert Template, LUKB-Logo und Asset-Ordner inkrementell in das Typst-Arbeitsverzeichnis."""
     with _COMPILER_LOCK:
         TYPST_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         src_tpl = TEMPLATES_DIR / template_id / "template.typ"
@@ -71,8 +94,7 @@ def _prepare_typst_workdir(template_id: str = DEFAULT_TEMPLATE_ID) -> tuple[Path
                 shutil.copy2(logo_src, logo_dst)
 
         if ASSETS_DIR.exists():
-            dst_assets = TYPST_CACHE_DIR / "assets"
-            shutil.copytree(ASSETS_DIR, dst_assets, dirs_exist_ok=True)
+            _sync_dir_incremental(ASSETS_DIR, TYPST_CACHE_DIR / "assets")
 
         return dst_tpl, src_mtime
 
@@ -134,21 +156,40 @@ def _prepare_payload_json(doc: MorgeninfoDocument, chart_months: int = DEFAULT_C
     return json.dumps(data, ensure_ascii=False)
 
 
+def _render_cache_key(template_id: str, src_mtime: float, chart_months: int, payload_json: str) -> str:
+    payload_hash = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()[:16]
+    return f"{template_id}:{src_mtime}:{chart_months}:{payload_hash}"
+
+
 def compile_morgeninfo_pdf(
     doc: MorgeninfoDocument,
     template_id: str = DEFAULT_TEMPLATE_ID,
     chart_months: int = DEFAULT_CHART_MONTHS,
 ) -> bytes:
-    """Kompiliert ein MorgeninfoDocument in-memory zu einem Typst-PDF."""
+    """Kompiliert ein MorgeninfoDocument in-memory (mit LRU-Cache) zu einem Typst-PDF."""
     compiler = _get_or_create_compiler(template_id)
+    src_mtime = _COMPILER_CACHE[template_id][0]
     payload_json = _prepare_payload_json(doc, chart_months=chart_months)
+    cache_key = _render_cache_key(template_id, src_mtime, chart_months, payload_json)
+
+    with _RENDER_CACHE_LOCK:
+        cached = _PDF_RENDER_CACHE.get(cache_key)
+        if cached is not None:
+            _PDF_RENDER_CACHE.move_to_end(cache_key)
+            return cached
+
     result = compiler.compile(
         format="pdf",
         sys_inputs={"morgeninfo_json": payload_json},
     )
-    if isinstance(result, list):
-        return b"".join(result)
-    return result
+    pdf_bytes = b"".join(result) if isinstance(result, list) else result
+
+    with _RENDER_CACHE_LOCK:
+        _PDF_RENDER_CACHE[cache_key] = pdf_bytes
+        _PDF_RENDER_CACHE.move_to_end(cache_key)
+        while len(_PDF_RENDER_CACHE) > _RENDER_CACHE_MAX_SIZE:
+            _PDF_RENDER_CACHE.popitem(last=False)
+    return pdf_bytes
 
 
 def compile_morgeninfo_svg(
@@ -156,12 +197,28 @@ def compile_morgeninfo_svg(
     template_id: str = DEFAULT_TEMPLATE_ID,
     chart_months: int = DEFAULT_CHART_MONTHS,
 ) -> list[str]:
-    """Kompiliert ein MorgeninfoDocument in-memory zu einer Liste von SVG-Seiten."""
+    """Kompiliert ein MorgeninfoDocument in-memory (mit LRU-Cache) zu einer Liste von SVG-Seiten."""
     compiler = _get_or_create_compiler(template_id)
+    src_mtime = _COMPILER_CACHE[template_id][0]
     payload_json = _prepare_payload_json(doc, chart_months=chart_months)
+    cache_key = _render_cache_key(template_id, src_mtime, chart_months, payload_json)
+
+    with _RENDER_CACHE_LOCK:
+        cached = _SVG_RENDER_CACHE.get(cache_key)
+        if cached is not None:
+            _SVG_RENDER_CACHE.move_to_end(cache_key)
+            return cached
+
     compiled = compiler.compile(
         format="svg",
         sys_inputs={"morgeninfo_json": payload_json},
     )
     pages_bytes = [compiled] if isinstance(compiled, bytes) else list(compiled)
-    return [page.decode("utf-8") for page in pages_bytes]
+    svg_pages = [page.decode("utf-8") for page in pages_bytes]
+
+    with _RENDER_CACHE_LOCK:
+        _SVG_RENDER_CACHE[cache_key] = svg_pages
+        _SVG_RENDER_CACHE.move_to_end(cache_key)
+        while len(_SVG_RENDER_CACHE) > _RENDER_CACHE_MAX_SIZE:
+            _SVG_RENDER_CACHE.popitem(last=False)
+    return svg_pages

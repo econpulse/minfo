@@ -131,6 +131,33 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         except Exception:
             return "__all__"
 
+    def _active_filter_search() -> str:
+        try:
+            val = input.filter_search()
+            return str(val or "").strip()
+        except Exception:
+            return ""
+
+    @output
+    @render.ui
+    def filter_datalist_ui() -> ui.Tag:
+        _ = state.imports_version.get()
+        mode = _active_filter_mode()
+        days = _active_filter_days()
+        options: list[ui.Tag] = []
+        if mode == "author":
+            for a in list_available_authors(days=days):
+                options.append(ui.tags.option(value=a["author"]))
+        elif mode == "company":
+            for c in list_available_companies(days=days):
+                options.append(
+                    ui.tags.option(
+                        value=c["company_name"],
+                        label=c["isin"] or c["company_name"],
+                    )
+                )
+        return ui.tags.datalist(*options, id="mi-filter-datalist")
+
     @output
     @render.ui
     def filter_secondary_control() -> ui.Tag:
@@ -241,12 +268,32 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             target = valid_keys.get(current_val.lower(), companies[0]["key"])
             _apply_filter_selection("company", target, days)
 
+    @reactive.effect
+    @reactive.event(input.filter_search)
+    def _on_filter_search_match() -> None:
+        q = _active_filter_search().lower()
+        if not q:
+            return
+        mode = _active_filter_mode()
+        days = _active_filter_days()
+        if mode == "author":
+            for a in list_available_authors(days=days):
+                if a["author"].lower() == q:
+                    _apply_filter_selection("author", a["author"], days)
+                    return
+        elif mode == "company":
+            for c in list_available_companies(days=days):
+                if c["company_name"].lower() == q or (c["isin"] and c["isin"].lower() == q):
+                    _apply_filter_selection("company", c["key"], days)
+                    return
+
     @output
     @render.ui
     def saved_imports_list() -> ui.Tag:
         _ = state.imports_version.get()
         mode = _active_filter_mode()
         days = _active_filter_days()
+        search_q = _active_filter_search().lower()
         current = state.current_doc.get()
         active_val = state.active_filter_value.get()
 
@@ -266,6 +313,8 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
 
         if mode == "author":
             authors = list_available_authors(days=days)
+            if search_q:
+                authors = [a for a in authors if search_q in a["author"].lower()]
             if not authors:
                 return ui.p(
                     f"Keine Autoren-Beiträge in den letzten {days} Tagen gefunden.",
@@ -284,6 +333,12 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
 
         if mode == "company":
             companies = list_available_companies(days=days)
+            if search_q:
+                companies = [
+                    c
+                    for c in companies
+                    if search_q in c["company_name"].lower() or (c["isin"] and search_q in c["isin"].lower())
+                ]
             if not companies:
                 return ui.p(
                     f"Keine Unternehmens-Kommentare in den letzten {days} Tagen gefunden.",

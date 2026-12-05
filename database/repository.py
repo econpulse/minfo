@@ -23,6 +23,10 @@ logger = logging.getLogger("lukb_morgeninfo.repository")
 _INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
 
+_PARQUET_CACHE_LOCK = threading.Lock()
+_PARQUET_CACHE_KEY: tuple[str, int, int] | None = None
+_PARQUET_CACHE_INDEX: dict[str, dict[str, Any]] | None = None
+
 
 def parse_flexible_date(val: Any) -> date | None:
     """Parst ISO-, CH- (`dd.mm.yyyy`) oder US-Datumsstrings sowie date/datetime-Objekte."""
@@ -131,19 +135,23 @@ def ensure_timeseries_db_initialized() -> None:
         _DB_INITIALIZED = True
 
 
-def _query_timeseries_from_parquet(
-    parquet_path: Path,
-    upper_map: dict[str, str],
-    start_dt: date | None,
-    end_dt: date | None,
-) -> dict[str, dict[str, Any]]:
+def _load_parquet_index(parquet_path: Path) -> dict[str, dict[str, Any]]:
     """
-    Liest Zeitreihen direkt aus einer Parquet-Datei (Spalten u. a. `isin`, `date`, `value`,
-    optional `name`). Gibt nur Treffer für tatsächlich vorhandene ISINs zurück.
+    Lädt und indexiert eine Parquet-Datei nach Uppercase-ISIN in den Arbeitsspeicher
+    und invalidiert automatisch, sobald sich Datei-Pfad, mtime oder Grösse ändern.
     """
+    global _PARQUET_CACHE_KEY, _PARQUET_CACHE_INDEX
     try:
-        import pyarrow as pa
-        import pyarrow.compute as pc
+        st = parquet_path.stat()
+        cache_key = (str(parquet_path.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+
+    with _PARQUET_CACHE_LOCK:
+        if _PARQUET_CACHE_KEY == cache_key and _PARQUET_CACHE_INDEX is not None:
+            return _PARQUET_CACHE_INDEX
+
+    try:
         import pyarrow.parquet as pq
     except ImportError as exc:
         logger.warning("pyarrow nicht installiert – Parquet-Datei %s kann nicht gelesen werden: %s", parquet_path, exc)
@@ -170,18 +178,7 @@ def _query_timeseries_from_parquet(
             cols_to_read.append(name_col)
 
         table = pf.read(columns=cols_to_read)
-        if table.num_rows == 0:
-            return {}
-
-        # Case-insensitiver ISIN-Filter direkt in Arrow C++
-        isin_str = pc.utf8_trim_whitespace(pc.cast(table[isin_col], pa.string()))
-        isin_upper = pc.utf8_upper(isin_str)
-        mask = pc.is_in(isin_upper, value_set=pa.array(list(upper_map.keys()), type=pa.string()))
-        filtered = table.filter(mask)
-        if filtered.num_rows == 0:
-            return {}
-
-        data_dict = filtered.to_pydict()
+        data_dict = table.to_pydict()
     except Exception as exc:
         logger.warning("Fehler beim Lesen der Parquet-Datei %s: %s", parquet_path, exc)
         return {}
@@ -207,12 +204,10 @@ def _query_timeseries_from_parquet(
         dt = parse_flexible_date(raw_dt)
         if dt is None:
             continue
-        if start_dt is not None and dt < start_dt:
-            continue
-        if end_dt is not None and dt > end_dt:
-            continue
 
         isin_clean = str(raw_isin).strip()
+        if not isin_clean:
+            continue
         u_key = isin_clean.upper()
         name_clean = str(raw_name or "").strip()
 
@@ -224,18 +219,58 @@ def _query_timeseries_from_parquet(
 
         by_upper[u_key][dt] = fval
 
+    index: dict[str, dict[str, Any]] = {}
+    for u_key, pts_map in by_upper.items():
+        if not pts_map:
+            continue
+        db_ticker, db_name = meta_by_upper[u_key]
+        index[u_key] = {
+            "ticker": db_ticker,
+            "name": db_name or db_ticker,
+            "points": sorted(pts_map.items(), key=lambda x: x[0]),
+        }
+
+    with _PARQUET_CACHE_LOCK:
+        _PARQUET_CACHE_KEY = cache_key
+        _PARQUET_CACHE_INDEX = index
+    return index
+
+
+def _query_timeseries_from_parquet(
+    parquet_path: Path,
+    upper_map: dict[str, str],
+    start_dt: date | None,
+    end_dt: date | None,
+) -> dict[str, dict[str, Any]]:
+    """
+    Liest Zeitreihen aus dem In-Memory-Parquet-Index (mit mtime-Invalidierung).
+    Gibt nur Treffer für tatsächlich vorhandene ISINs zurück.
+    """
+    index = _load_parquet_index(parquet_path)
+    if not index:
+        return {}
+
     result: dict[str, dict[str, Any]] = {}
     for u_key, req_ticker in upper_map.items():
-        if u_key in by_upper and by_upper[u_key]:
-            db_ticker, db_name = meta_by_upper[u_key]
-            sorted_pts = sorted(by_upper[u_key].items(), key=lambda x: x[0])
-            entry = {
-                "ticker": db_ticker,
-                "name": db_name or db_ticker,
-                "points": sorted_pts,
-            }
-            result[req_ticker] = entry
-            result[u_key] = entry
+        base_entry = index.get(u_key)
+        if not base_entry:
+            continue
+        pts = base_entry["points"]
+        if start_dt is not None or end_dt is not None:
+            pts = [
+                (dt, val)
+                for dt, val in pts
+                if (start_dt is None or dt >= start_dt) and (end_dt is None or dt <= end_dt)
+            ]
+        if not pts:
+            continue
+        entry = {
+            "ticker": base_entry["ticker"],
+            "name": base_entry["name"],
+            "points": pts,
+        }
+        result[req_ticker] = entry
+        result[u_key] = entry
 
     return result
 

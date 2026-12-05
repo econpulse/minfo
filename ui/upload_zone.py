@@ -50,6 +50,25 @@ def upload_sidebar_ui() -> ui.Tag:
                 ui.output_ui("filter_secondary_control"),
                 style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;",
             ),
+            ui.panel_conditional(
+                "input.filter_mode !== 'date'",
+                ui.div(
+                    ui.tags.input(
+                        id="filter_search",
+                        type="search",
+                        list="mi-filter-datalist",
+                        placeholder="Autor / Unternehmen / ISIN suchen…",
+                        class_="form-control form-control-sm",
+                        autocomplete="off",
+                        oninput=(
+                            "if(window.Shiny&&window.Shiny.setInputValue)"
+                            "{window.Shiny.setInputValue('filter_search',this.value);}"
+                        ),
+                    ),
+                    ui.output_ui("filter_datalist_ui"),
+                    style="margin-bottom: 10px;",
+                ),
+            ),
             ui.output_ui("saved_imports_list"),
             class_="mi-panel",
         ),

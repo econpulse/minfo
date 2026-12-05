@@ -247,7 +247,7 @@
       #let first-is-body = comp.paragraphs.len() > 0 and not str(comp.paragraphs.at(0)).trim().starts-with("Fazit:")
 
       #if has-chart and first-is-body [
-        #let chart-w = 38mm
+        #let chart-w = 43mm
         #let gutter = 8pt
         #let chart-box = box(
           width: chart-w,
@@ -318,7 +318,7 @@
       ] else [
         #if has-chart [
           #block(
-            width: 38mm,
+            width: 43mm,
             fill: white,
             stroke: 0.4pt + lukb-border,
             radius: 3pt,
