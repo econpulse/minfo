@@ -288,10 +288,11 @@
 
       #if has-chart [
         #grid(
-          columns: (1fr, auto, 1fr),
+          columns: (1fr, auto, auto),
           align: (left + horizon, center + horizon, right + horizon),
-          column-gutter: 10pt,
+          column-gutter: 12pt,
           left-info,
+          right-badge,
           box(
             width: 34mm,
             fill: white,
@@ -301,7 +302,6 @@
           )[
             #align(left)[#image(chart-path, width: 100%)]
           ],
-          right-badge,
         )
       ] else [
         #grid(
