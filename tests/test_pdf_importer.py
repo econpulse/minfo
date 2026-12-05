@@ -150,3 +150,34 @@ def test_cross_page_split_isin_and_price_on_next_page() -> None:
     assert comp.isin == "CH0012005267"
     assert comp.source_pages == [2, 3]
     assert comp.author == "Daniel Bosshard"
+
+
+def test_same_page_isin_at_fazit_height() -> None:
+    import pymupdf
+
+    pdf = pymupdf.open()
+    p1 = pdf.new_page(width=595, height=842)
+    p1.insert_text((37, 110), "Morgeninfo vom 04.12.2026", fontsize=12)
+
+    p2 = pdf.new_page(width=595, height=842)
+    p2.insert_text((37, 120), "LUKB Anlagequalität", fontsize=9)
+    p2.insert_text((37, 132), "gut", fontsize=9)
+    p2.insert_text((37, 150), "Roche Holding AG", fontsize=9)
+    p2.insert_text((180, 120), "Neue Studiendaten überzeugen", fontname="hebo", fontsize=10.5)
+    p2.insert_text((180, 140), "Langer Kommentartext über mehrere Absätze.", fontsize=9.5)
+
+    # ISIN steht auf derselben Seite > 90pt weiter unten auf Höhe des Fazits
+    p2.insert_text((37, 360), "Kurs", fontsize=9)
+    p2.insert_text((37, 372), "CHF 275.40", fontsize=9)
+    p2.insert_text((37, 390), "ISIN", fontsize=9)
+    p2.insert_text((37, 402), "CH0012032048", fontsize=9)
+    p2.insert_text((180, 360), "Fazit: Weiterhin attraktiv. (Marco Estermann)", fontsize=9.5)
+
+    doc = parse_morgeninfo_pdf_bytes(pdf.tobytes(), filename="same_page_split.pdf", extract_logos=False)
+    assert len(doc.part2_companies) == 1
+    comp = doc.part2_companies[0]
+    assert comp.company_name == "Roche Holding AG"
+    assert comp.rating == "gut"
+    assert comp.price == "CHF 275.40"
+    assert comp.isin == "CH0012032048"
+    assert comp.author == "Marco Estermann"

@@ -401,6 +401,7 @@ def _extract_part2_companies(
         used_anchor_indices: set[int] = set()
         prev_company_idx = len(companies) - 1
         first_headline_y: float | None = None
+        page_company_y0s: list[tuple[int, float]] = []
 
         for rblk in right_blocks:
             lines = rblk.get("lines", [])
@@ -446,6 +447,7 @@ def _extract_part2_companies(
                         "source_pages": [page_num],
                     }
                 )
+                page_company_y0s.append((len(companies) - 1, float(r_y0)))
             else:
                 para_text = _join_block_lines(lines)
                 if not para_text:
@@ -473,23 +475,34 @@ def _extract_part2_companies(
                         }
                     )
 
-        # Verwaiste linke Anker oberhalb der ersten neuen Überschrift auf Folgeseiten
-        # gehören zum fortgesetzten Unternehmen der Vorseite (z. B. umgebrochene ISIN/Kurs).
-        if prev_company_idx >= 0:
-            prev_comp = companies[prev_company_idx]
-            for a_idx, anchor in enumerate(anchors):
-                if a_idx in used_anchor_indices:
-                    continue
-                if first_headline_y is not None and anchor["y_top"] >= first_headline_y:
-                    continue
-                used_anchor_indices.add(a_idx)
-                for field in ("company_name", "isin", "rating", "price"):
-                    if not prev_comp.get(field) and anchor.get(field):
-                        prev_comp[field] = anchor[field]
-                if not prev_comp.get("logo_xref") and anchor.get("logo_xref"):
-                    prev_comp["logo_xref"] = int(anchor["logo_xref"])
-                if page_num not in prev_comp["source_pages"]:
-                    prev_comp["source_pages"].append(page_num)
+        # Verwaiste linke Anker (z. B. ISIN/Kurs auf Folgeseite oberhalb der ersten neuen
+        # Überschrift ODER auf derselben Seite weiter unten auf Höhe des Fazits) nachziehen.
+        for a_idx, anchor in enumerate(anchors):
+            if a_idx in used_anchor_indices:
+                continue
+
+            target_idx: int | None = None
+            if first_headline_y is None or anchor["y_top"] < first_headline_y:
+                if prev_company_idx >= 0:
+                    target_idx = prev_company_idx
+            else:
+                for comp_idx, comp_y0 in reversed(page_company_y0s):
+                    if comp_y0 <= anchor["y_top"] + 15.0:
+                        target_idx = comp_idx
+                        break
+
+            if target_idx is None:
+                continue
+
+            used_anchor_indices.add(a_idx)
+            target_comp = companies[target_idx]
+            for field in ("company_name", "isin", "rating", "price"):
+                if not target_comp.get(field) and anchor.get(field):
+                    target_comp[field] = anchor[field]
+            if not target_comp.get("logo_xref") and anchor.get("logo_xref"):
+                target_comp["logo_xref"] = int(anchor["logo_xref"])
+            if page_num not in target_comp["source_pages"]:
+                target_comp["source_pages"].append(page_num)
 
     result: list[CompanyCommentBlock] = []
     for idx, comp in enumerate(companies, start=1):
