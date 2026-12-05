@@ -87,9 +87,11 @@ def render_compact_line_chart_svg(
     period_label: str = "12M-Verlauf",
     line_color: str = "#005A9C",
     fill_color: str = "#009FE3",
+    wide: bool = False,
 ) -> str | None:
     """
-    Rendert einen kompakten, gut lesbaren Line-Zeitreihenchart als SVG (viewBox 220x112).
+    Rendert einen kompakten, gut lesbaren Line-Zeitreihenchart als SVG
+    (`210x124` Standard bzw. `280x140` im 2:1-Format bei `wide=True`).
     Gibt `None` zurück, wenn weniger als 2 gültige Datenpunkte vorliegen.
     """
     pts = [(d, float(v)) for d, v in points if isinstance(d, date) and math.isfinite(float(v))]
@@ -113,13 +115,19 @@ def render_compact_line_chart_svg(
     lo, hi, y_tick_vals, y_step = _pretty_y_ticks(min(raw_vals), max(raw_vals), min_ticks=3, max_ticks=5)
     y_span = max(hi - lo, 1e-9)
 
-    # SVG-Geometrie (optimiert für kompakte Spalten mit gut lesbarer Beschriftung)
-    vb_w = 210.0
-    vb_h = 124.0
-    plot_l = 42.0
-    plot_r = 204.0
-    plot_t = 22.0
-    plot_b = 98.0
+    # SVG-Geometrie (Standard 210x124 oder 2:1-Format 280x140)
+    if wide:
+        vb_w, vb_h = 280.0, 140.0
+        plot_l, plot_r = 44.0, 272.0
+        plot_t, plot_b = 22.0, 114.0
+        lbl_size = 10.6
+        hdr_size = 11.0
+    else:
+        vb_w, vb_h = 210.0, 124.0
+        plot_l, plot_r = 42.0, 204.0
+        plot_t, plot_b = 22.0, 98.0
+        lbl_size = 10.8
+        hdr_size = 11.2
     plot_w = plot_r - plot_l
     plot_h = plot_b - plot_t
 
@@ -147,7 +155,7 @@ def render_compact_line_chart_svg(
         )
         grid_svg.append(
             f'<text x="{plot_l - 5:.1f}" y="{py + 3.5:.1f}" text-anchor="end" '
-            f'font-family="{_FONT_STACK}" font-size="10.8" fill="#475569">'
+            f'font-family="{_FONT_STACK}" font-size="{lbl_size}" fill="#475569">'
             f'{html.escape(_format_pretty_tick(val, y_step))}</text>'
         )
 
@@ -160,7 +168,7 @@ def render_compact_line_chart_svg(
     ]
     x_svg = [
         f'<text x="{lx:.1f}" y="{plot_b + 16:.1f}" text-anchor="{anchor}" '
-        f'font-family="{_FONT_STACK}" font-size="10.8" fill="#475569">{html.escape(lbl)}</text>'
+        f'font-family="{_FONT_STACK}" font-size="{lbl_size}" fill="#475569">{html.escape(lbl)}</text>'
         for lbl, lx, anchor in x_labels
     ]
 
@@ -169,9 +177,9 @@ def render_compact_line_chart_svg(
         f'width="{int(vb_w)}" height="{int(vb_h)}">'
         f'<rect x="0" y="0" width="{int(vb_w)}" height="{int(vb_h)}" fill="none"/>'
         f'<text x="{plot_l}" y="13" text-anchor="start" font-family="{_FONT_STACK}" '
-        f'font-size="11.2" font-weight="600" fill="#475569">{html.escape(period_label)}</text>'
+        f'font-size="{hdr_size}" font-weight="600" fill="#475569">{html.escape(period_label)}</text>'
         f'<text x="{plot_r}" y="13" text-anchor="end" font-family="{_FONT_STACK}" '
-        f'font-size="11.6" font-weight="700" fill="{perf_color}">{html.escape(perf_text)}</text>'
+        f'font-size="{hdr_size + 0.4:.1f}" font-weight="700" fill="{perf_color}">{html.escape(perf_text)}</text>'
         + "".join(grid_svg)
         + f'<polygon points="{area_points}" fill="{fill_color}" fill-opacity="0.11"/>'
         + f'<polyline points="{poly_points}" fill="none" stroke="{line_color}" '
@@ -189,6 +197,7 @@ def build_isin_charts_for_companies(
     publication_date: str | date | None = None,
     months: int = 12,
     charts_dir: Path,
+    wide: bool = False,
 ) -> dict[str, str]:
     """
     Lädt für alle angegebenen Unternehmen (`isin`) die Kurs-Zeitreihen der letzten
@@ -228,11 +237,13 @@ def build_isin_charts_for_companies(
             svg = render_compact_line_chart_svg(
                 entry["points"],
                 period_label=period_label,
+                wide=wide,
             )
             if not svg:
                 continue
             digest = hashlib.sha256(svg.encode("utf-8")).hexdigest()[:12]
-            filename = f"isin_{isin}_{months}m_{eff_pub.isoformat()}_{digest}.svg"
+            suffix = "_2to1" if wide else ""
+            filename = f"isin_{isin}_{months}m_{eff_pub.isoformat()}{suffix}_{digest}.svg"
             target_path = charts_dir / filename
             if not target_path.exists():
                 target_path.write_text(svg, encoding="utf-8")

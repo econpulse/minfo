@@ -298,106 +298,32 @@
         ]
       ]
 
-      #let chart-path = comp.at("chart_asset", default: none)
-      #let has-chart = chart-path != none and chart-path != ""
-      #let first-is-body = comp.paragraphs.len() > 0 and not str(comp.paragraphs.at(0)).trim().starts-with("Fazit:")
-
-      #if has-chart and first-is-body [
-        #let chart-w = 43mm
-        #let gutter = 8pt
-        #let chart-box = box(
-          width: chart-w,
+      #let chart-path = comp.at("chart_asset_wide", default: comp.at("chart_asset", default: none))
+      #if chart-path != none and chart-path != "" [
+        #block(
+          width: 100%,
           fill: white,
           stroke: 0.4pt + lukb-border,
           radius: 3pt,
-          inset: (x: 4pt, y: 3pt),
+          inset: (x: 5pt, y: 4pt),
+          below: 8pt,
+          breakable: false,
         )[
           #image(chart-path, width: 100%)
         ]
-        #let p0 = str(comp.paragraphs.at(0)).trim()
-        #let words = p0.split(" ")
+      ]
 
-        #layout(avail => context {
-          let right-w = avail.width - chart-w - gutter
-          let chart-h = measure(chart-box).height
-          let lo = 0
-          let hi = words.len()
-          while lo < hi {
-            let mid = calc.quo(lo + hi + 1, 2)
-            let candidate = {
-              set par(justify: false)
-              block(width: right-w)[
-                #if comp.headline != "" [
-                  #block(below: 5pt)[
-                    #text(font: font-heading, size: 10.4pt, weight: "bold", fill: lukb-blue)[#comp.headline]
-                  ]
-                ]
-                #words.slice(0, mid).join(" ")
-              ]
-            }
-            if measure(candidate).height <= chart-h + 2pt {
-              lo = mid
-            } else {
-              hi = mid - 1
-            }
-          }
-          let top-words = words.slice(0, lo).join(" ")
-          let rest-words = words.slice(lo).join(" ")
-
-          grid(
-            columns: (chart-w, 1fr),
-            column-gutter: gutter,
-            align: (left + top, left + top),
-            chart-box,
-            [
-              #if comp.headline != "" [
-                #block(below: 5pt, sticky: true)[
-                  #set par(justify: false)
-                  #text(font: font-heading, size: 10.4pt, weight: "bold", fill: lukb-blue)[#comp.headline]
-                ]
-              ]
-              #if top-words != "" [
-                #set par(justify: false)
-                #top-words
-              ]
-            ],
-          )
-          if rest-words != "" [
-            #v(0.25em)
-            #rest-words #parbreak()
-          ]
-        })
-
-        #for p in comp.paragraphs.slice(1) [
-          #render-paragraph(p, accent: accent)
-        ]
-      ] else [
-        #if has-chart [
-          #block(
-            width: 43mm,
-            fill: white,
-            stroke: 0.4pt + lukb-border,
-            radius: 3pt,
-            inset: (x: 4pt, y: 3pt),
-            below: 8pt,
-            breakable: false,
-          )[
-            #image(chart-path, width: 100%)
+      #if comp.headline != "" [
+        #block(below: 7pt, sticky: true)[
+          #set par(justify: false)
+          #text(font: font-heading, size: 10.4pt, weight: "bold", fill: lukb-blue)[
+            #comp.headline
           ]
         ]
+      ]
 
-        #if comp.headline != "" [
-          #block(below: 7pt, sticky: true)[
-            #set par(justify: false)
-            #text(font: font-heading, size: 10.4pt, weight: "bold", fill: lukb-blue)[
-              #comp.headline
-            ]
-          ]
-        ]
-
-        #for p in comp.paragraphs [
-          #render-paragraph(p, accent: accent)
-        ]
+      #for p in comp.paragraphs [
+        #render-paragraph(p, accent: accent)
       ]
 
       #if idx < companies.len() - 1 [

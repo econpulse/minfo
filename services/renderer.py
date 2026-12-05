@@ -146,6 +146,14 @@ def _prepare_payload_json(doc: MorgeninfoDocument, chart_months: int = DEFAULT_C
         publication_date=doc.source.publication_date,
         months=chart_months,
         charts_dir=TYPST_CACHE_DIR / "charts",
+        wide=False,
+    )
+    chart_map_wide = build_isin_charts_for_companies(
+        companies,
+        publication_date=doc.source.publication_date,
+        months=chart_months,
+        charts_dir=TYPST_CACHE_DIR / "charts",
+        wide=True,
     )
     for comp in companies:
         isin_upper = str(comp.get("isin") or "").strip().upper()
@@ -155,8 +163,13 @@ def _prepare_payload_json(doc: MorgeninfoDocument, chart_months: int = DEFAULT_C
                 chart_map.get(f"{isin_upper}@{eff_pub}")
                 or chart_map.get(isin_upper)
             )
+            comp["chart_asset_wide"] = (
+                chart_map_wide.get(f"{isin_upper}@{eff_pub}")
+                or chart_map_wide.get(isin_upper)
+            )
         else:
             comp["chart_asset"] = None
+            comp["chart_asset_wide"] = None
 
     for macro in data.get("part3_macro_news", []):
         valid_figs = [

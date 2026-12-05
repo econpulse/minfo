@@ -64,7 +64,7 @@
   return s
 }
 
-#let render-comment-pair(headline, paragraphs, accent: lukb-cyan, figures: (), captions: (), pub-date: "") = {
+#let render-comment-pair(headline, paragraphs, accent: lukb-cyan, figures: (), captions: (), pub-date: "", chart-path: none) = {
   let main-paras = paragraphs.filter(p => not is-fazit(p))
   let fazit-paras = paragraphs.filter(p => is-fazit(p))
 
@@ -110,24 +110,52 @@
 
   if fazit-paras.len() == 0 {
     left-content
+    if chart-path != none and chart-path != "" [
+      #v(4pt)
+      #block(
+        width: 50%,
+        fill: white,
+        stroke: 0.4pt + lukb-border,
+        radius: 4pt,
+        inset: (x: 6pt, y: 4pt),
+        breakable: false,
+      )[
+        #image(chart-path, width: 100%)
+      ]
+    ]
   } else {
-    let right-content = block(
-      width: 100%,
-      fill: lukb-surface,
-      stroke: (top: 2.5pt + accent, rest: 0.5pt + lukb-border),
-      radius: (bottom: 5pt),
-      inset: (x: 10pt, y: 8pt),
-      breakable: true,
-    )[
-      #block(below: 4pt, sticky: true)[
-        #text(font: font-heading, size: 8pt, weight: "bold", fill: lukb-navy)[
-          FAZIT
+    let right-content = [
+      #block(
+        width: 100%,
+        fill: lukb-surface,
+        stroke: (top: 2.5pt + accent, rest: 0.5pt + lukb-border),
+        radius: (bottom: 5pt),
+        inset: (x: 10pt, y: 8pt),
+        breakable: true,
+      )[
+        #block(below: 4pt, sticky: true)[
+          #text(font: font-heading, size: 8pt, weight: "bold", fill: lukb-navy)[
+            FAZIT
+          ]
+        ]
+        #set text(font: font-body, size: 9.5pt, fill: lukb-text)
+        #set par(justify: true, leading: 0.62em, spacing: 0.7em)
+        #for fp in fazit-paras [
+          #strip-fazit-prefix(fp) #parbreak()
         ]
       ]
-      #set text(font: font-body, size: 9.5pt, fill: lukb-text)
-      #set par(justify: true, leading: 0.62em, spacing: 0.7em)
-      #for fp in fazit-paras [
-        #strip-fazit-prefix(fp) #parbreak()
+      #if chart-path != none and chart-path != "" [
+        #v(6pt)
+        #block(
+          width: 100%,
+          fill: white,
+          stroke: 0.4pt + lukb-border,
+          radius: 4pt,
+          inset: (x: 6pt, y: 4pt),
+          breakable: false,
+        )[
+          #image(chart-path, width: 100%)
+        ]
       ]
     ]
 
@@ -377,7 +405,12 @@
       )
     ]
 
-    #render-comment-pair(comp.headline, comp.paragraphs, accent: accent)
+    #render-comment-pair(
+      comp.headline,
+      comp.paragraphs,
+      accent: accent,
+      chart-path: comp.at("chart_asset_wide", default: comp.at("chart_asset", default: none)),
+    )
 
     #if idx < companies.len() - 1 [
       #v(14pt)
