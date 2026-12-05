@@ -41,6 +41,7 @@ _CH_DATE_RE = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})\b")
 _GERMAN_LONG_DATE_RE = re.compile(r"^\d{1,2}\.\s+[A-Za-zäöüÄÖÜ]+\s+\d{4}$")
 _PAGE_NUMBER_RE = re.compile(r"^\d+\s*/\s*\d+$")
 _FIGURE_CAPTION_RE = re.compile(r"^Abbildung\s+\d+\s*:", re.IGNORECASE)
+_ISIN_CODE_RE = re.compile(r"\b([A-Z]{2}[A-Z0-9]{9}\d)\b")
 
 _LOGO_EXTENSIONS = (".svg", ".png", ".jpg", ".jpeg", ".webp")
 
@@ -280,6 +281,11 @@ def _parse_company_left_anchors(left_blocks: list[dict[str, Any]]) -> list[dict[
             elif lines[0] == "ISIN":
                 isin = " ".join(lines[1:]).strip()
             else:
+                if not isin and len(lines) == 1:
+                    m_isin = _ISIN_CODE_RE.fullmatch(lines[0].strip())
+                    if m_isin:
+                        isin = m_isin.group(1)
+                        continue
                 company_lines.extend(lines)
 
         anchors.append(
@@ -393,6 +399,8 @@ def _extract_part2_companies(
             anchor["logo_xref"] = matching_logo["xref"] if matching_logo else 0
 
         used_anchor_indices: set[int] = set()
+        prev_company_idx = len(companies) - 1
+        first_headline_y: float | None = None
 
         for rblk in right_blocks:
             lines = rblk.get("lines", [])
@@ -404,6 +412,8 @@ def _extract_part2_companies(
             )
 
             if first_is_bold_headline:
+                if first_headline_y is None:
+                    first_headline_y = float(rblk["bbox"][1])
                 headline = _line_text(first_line)
                 body_text = _join_block_lines(lines[1:])
 
@@ -451,7 +461,7 @@ def _extract_part2_companies(
                     if is_cross_page:
                         companies[-1]["source_pages"].append(page_num)
                 else:
-                    companies.append(
+                        companies.append(
                         {
                             "company_name": "",
                             "isin": "",
@@ -462,6 +472,24 @@ def _extract_part2_companies(
                             "source_pages": [page_num],
                         }
                     )
+
+        # Verwaiste linke Anker oberhalb der ersten neuen Überschrift auf Folgeseiten
+        # gehören zum fortgesetzten Unternehmen der Vorseite (z. B. umgebrochene ISIN/Kurs).
+        if prev_company_idx >= 0:
+            prev_comp = companies[prev_company_idx]
+            for a_idx, anchor in enumerate(anchors):
+                if a_idx in used_anchor_indices:
+                    continue
+                if first_headline_y is not None and anchor["y_top"] >= first_headline_y:
+                    continue
+                used_anchor_indices.add(a_idx)
+                for field in ("company_name", "isin", "rating", "price"):
+                    if not prev_comp.get(field) and anchor.get(field):
+                        prev_comp[field] = anchor[field]
+                if not prev_comp.get("logo_xref") and anchor.get("logo_xref"):
+                    prev_comp["logo_xref"] = int(anchor["logo_xref"])
+                if page_num not in prev_comp["source_pages"]:
+                    prev_comp["source_pages"].append(page_num)
 
     result: list[CompanyCommentBlock] = []
     for idx, comp in enumerate(companies, start=1):

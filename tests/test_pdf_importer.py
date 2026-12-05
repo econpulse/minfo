@@ -115,3 +115,38 @@ def test_fazit_cross_page_merge_even_after_period() -> None:
         "Fazit: Erster Satz endet genau am Seitenende mit einem Punkt. "
         "Zweiter Satz des Fazits auf der nächsten Seite."
     )
+
+
+def test_cross_page_split_isin_and_price_on_next_page() -> None:
+    import pymupdf
+
+    pdf = pymupdf.open()
+    # Seite 1: Teil 1 Platzhalter
+    p1 = pdf.new_page(width=595, height=842)
+    p1.insert_text((37, 110), "Morgeninfo vom 04.12.2026", fontsize=12)
+
+    # Seite 2: Teil 2 mit Name/Qualität links, Überschrift + Textanfang rechts (ohne ISIN/Kurs)
+    p2 = pdf.new_page(width=595, height=842)
+    p2.insert_text((37, 680), "LUKB Anlagequalität", fontsize=9)
+    p2.insert_text((37, 692), "favorisiert", fontsize=9)
+    p2.insert_text((37, 710), "Novartis AG", fontsize=9)
+    p2.insert_text((180, 680), "Starkes Quartalsergebnis", fontname="hebo", fontsize=10.5)
+    p2.insert_text((180, 700), "Der Pharmakonzern übertrifft die Erwartungen deutlich.", fontsize=9.5)
+
+    # Seite 3: Fortsetzungstext rechts oben, Kurs & ISIN erst hier links oben
+    p3 = pdf.new_page(width=595, height=842)
+    p3.insert_text((37, 110), "Kurs", fontsize=9)
+    p3.insert_text((37, 122), "CHF 98.50", fontsize=9)
+    p3.insert_text((37, 140), "ISIN", fontsize=9)
+    p3.insert_text((37, 152), "CH0012005267", fontsize=9)
+    p3.insert_text((180, 110), "Fazit: Attraktive Bewertung. (Daniel Bosshard)", fontsize=9.5)
+
+    doc = parse_morgeninfo_pdf_bytes(pdf.tobytes(), filename="split_test.pdf", extract_logos=False)
+    assert len(doc.part2_companies) == 1
+    comp = doc.part2_companies[0]
+    assert comp.company_name == "Novartis AG"
+    assert comp.rating == "favorisiert"
+    assert comp.price == "CHF 98.50"
+    assert comp.isin == "CH0012005267"
+    assert comp.source_pages == [2, 3]
+    assert comp.author == "Daniel Bosshard"
