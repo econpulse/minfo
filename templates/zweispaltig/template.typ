@@ -256,44 +256,75 @@
         sticky: true,
       )[
         #set par(justify: false, spacing: 0.3em)
-        #grid(
-          columns: (1fr, auto),
-          align: (left + top, right + top),
-          column-gutter: 6pt,
-          [
-            #if logo-path != none [
-              #box(baseline: 20%, inset: (right: 6pt))[
-                #image(logo-path, height: 8mm, fit: "contain")
-              ]
+        #let comp-pub = comp.at("publication_date", default: "")
+        #let meta-line = [
+          #if comp.isin != "" or comp.price != "" or comp-pub != "" [
+            #text(font: font-body, size: 8pt, fill: lukb-muted)[
+              #if comp.isin != "" [#comp.isin]
+              #if comp.isin != "" and comp.price != "" [ · ]
+              #if comp.price != "" [#comp.price]
+              #if (comp.isin != "" or comp.price != "") and comp-pub != "" [ · ]
+              #if comp-pub != "" [#format-ch-date(comp-pub)]
             ]
-            #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-navy)[
-              #comp.company_name
-            ]
-          ],
-          [
-            #if comp.rating != "" [
-              #box(
-                fill: badge-bg,
-                stroke: 0.5pt + accent,
-                radius: 999pt,
-                inset: (x: 7pt, y: 3pt),
-              )[
-                #text(font: font-heading, size: 7.5pt, weight: "bold", fill: badge-fg)[
-                  #comp.rating
+          ]
+        ]
+        #if logo-path != none [
+          #grid(
+            columns: (1fr, auto),
+            align: (left + top, right + top),
+            column-gutter: 6pt,
+            [#image(logo-path, height: 8mm, fit: "contain")],
+            [
+              #if comp.rating != "" [
+                #box(
+                  fill: badge-bg,
+                  stroke: 0.5pt + accent,
+                  radius: 999pt,
+                  inset: (x: 7pt, y: 3pt),
+                )[
+                  #text(font: font-heading, size: 7.5pt, weight: "bold", fill: badge-fg)[
+                    #comp.rating
+                  ]
                 ]
               ]
-            ]
-          ],
-        )
-        #let comp-pub = comp.at("publication_date", default: "")
-        #if comp.isin != "" or comp.price != "" or comp-pub != "" [
-          #v(2pt)
-          #text(font: font-body, size: 8pt, fill: lukb-muted)[
-            #if comp.isin != "" [#comp.isin]
-            #if comp.isin != "" and comp.price != "" [ · ]
-            #if comp.price != "" [#comp.price]
-            #if (comp.isin != "" or comp.price != "") and comp-pub != "" [ · ]
-            #if comp-pub != "" [#format-ch-date(comp-pub)]
+            ],
+          )
+          #v(4pt)
+          #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-navy)[
+            #comp.company_name
+          ]
+          #if comp.isin != "" or comp.price != "" or comp-pub != "" [
+            #h(5pt)
+            #meta-line
+          ]
+        ] else [
+          #grid(
+            columns: (1fr, auto),
+            align: (left + top, right + top),
+            column-gutter: 6pt,
+            [
+              #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-navy)[
+                #comp.company_name
+              ]
+            ],
+            [
+              #if comp.rating != "" [
+                #box(
+                  fill: badge-bg,
+                  stroke: 0.5pt + accent,
+                  radius: 999pt,
+                  inset: (x: 7pt, y: 3pt),
+                )[
+                  #text(font: font-heading, size: 7.5pt, weight: "bold", fill: badge-fg)[
+                    #comp.rating
+                  ]
+                ]
+              ]
+            ],
+          )
+          #if comp.isin != "" or comp.price != "" or comp-pub != "" [
+            #v(2pt)
+            #meta-line
           ]
         ]
       ]

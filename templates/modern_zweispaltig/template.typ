@@ -293,11 +293,11 @@
       #let left-info = [
         #if logo-path != none [
           #grid(
-            columns: (auto, 1fr),
-            column-gutter: 8pt,
+            columns: (auto, auto),
+            column-gutter: 10pt,
             align: (left + horizon, left + horizon),
-            [#image(logo-path, height: 10mm, fit: "contain")],
             text-info,
+            [#image(logo-path, height: 10mm, fit: "contain")],
           )
         ] else [
           #text-info

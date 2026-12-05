@@ -429,24 +429,32 @@
         align: (left + horizon, right + horizon),
         column-gutter: 10pt,
         [
-          #if logo-path != none [
-            #box(baseline: 20%, inset: (right: 8pt))[
-              #image(logo-path, height: 9mm, fit: "contain")
-            ]
-          ]
-          #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-navy)[
-            #comp.company_name
-          ]
           #let comp-pub = comp.at("publication_date", default: "")
-          #if comp.isin != "" or comp.price != "" or comp-pub != "" [
-            #h(8pt)
-            #text(font: font-body, size: 8pt, fill: lukb-muted)[
-              #if comp.isin != "" [ISIN: #comp.isin]
-              #if comp.isin != "" and comp.price != "" [ · ]
-              #if comp.price != "" [Kurs: #comp.price]
-              #if (comp.isin != "" or comp.price != "") and comp-pub != "" [ · ]
-              #if comp-pub != "" [Datum: #format-ch-date(comp-pub)]
+          #let title-and-meta = [
+            #text(font: font-heading, size: 10.5pt, weight: "bold", fill: lukb-navy)[
+              #comp.company_name
             ]
+            #if comp.isin != "" or comp.price != "" or comp-pub != "" [
+              #h(8pt)
+              #text(font: font-body, size: 8pt, fill: lukb-muted)[
+                #if comp.isin != "" [ISIN: #comp.isin]
+                #if comp.isin != "" and comp.price != "" [ · ]
+                #if comp.price != "" [Kurs: #comp.price]
+                #if (comp.isin != "" or comp.price != "") and comp-pub != "" [ · ]
+                #if comp-pub != "" [Datum: #format-ch-date(comp-pub)]
+              ]
+            ]
+          ]
+          #if logo-path != none [
+            #grid(
+              columns: (auto, 1fr),
+              column-gutter: 8pt,
+              align: (left + horizon, left + horizon),
+              [#image(logo-path, height: 9mm, fit: "contain")],
+              title-and-meta,
+            )
+          ] else [
+            #title-and-meta
           ]
         ],
         [
