@@ -276,25 +276,31 @@
       sticky: true,
     )[
       #set par(justify: false)
+      #let comp-pub = comp.at("publication_date", default: "")
+      #let info-lines = (
+        text(font: font-heading, size: 11pt, weight: "bold", fill: lukb-navy)[#comp.company_name],
+      )
+      #if comp.isin != "" {
+        info-lines.push(text(font: font-body, size: 8.5pt, fill: lukb-muted)[ISIN: #comp.isin])
+      }
+      #if comp.price != "" {
+        info-lines.push(text(font: font-body, size: 8.5pt, fill: lukb-muted)[Kurs: #comp.price])
+      }
+      #if comp-pub != "" {
+        info-lines.push(text(font: font-body, size: 8.5pt, fill: lukb-muted)[Datum: #format-ch-date(comp-pub)])
+      }
+      #let text-info = stack(dir: ttb, spacing: 2.5pt, ..info-lines)
       #let left-info = [
         #if logo-path != none [
-          #box(baseline: 20%, inset: (right: 8pt))[
-            #image(logo-path, height: 11mm, fit: "contain")
-          ]
-        ]
-        #text(font: font-heading, size: 11.5pt, weight: "bold", fill: lukb-navy)[
-          #comp.company_name
-        ]
-        #let comp-pub = comp.at("publication_date", default: "")
-        #if comp.isin != "" or comp.price != "" or comp-pub != "" [
-          #v(2pt)
-          #text(font: font-body, size: 8.5pt, fill: lukb-muted)[
-            #if comp.isin != "" [ISIN: #comp.isin]
-            #if comp.isin != "" and comp.price != "" [ · ]
-            #if comp.price != "" [Kurs: #comp.price]
-            #if (comp.isin != "" or comp.price != "") and comp-pub != "" [ · ]
-            #if comp-pub != "" [Datum: #format-ch-date(comp-pub)]
-          ]
+          #grid(
+            columns: (auto, 1fr),
+            column-gutter: 8pt,
+            align: (left + horizon, left + horizon),
+            [#image(logo-path, height: 10mm, fit: "contain")],
+            text-info,
+          )
+        ] else [
+          #text-info
         ]
       ]
       #let right-badge = [
