@@ -59,6 +59,14 @@ def test_render_compact_line_chart_svg() -> None:
     # Weniger als 2 Punkte -> None
     assert render_compact_line_chart_svg([(date(2026, 1, 1), 50.0)]) is None
 
+    # Pretty Y-Achsen-Ticks: mindestens 3, höchstens 5 runde Labels
+    from services.chart_generator import _pretty_y_ticks
+
+    lo, hi, ticks, _ = _pretty_y_ticks(114.2, 152.6, min_ticks=3, max_ticks=5)
+    assert 3 <= len(ticks) <= 5
+    assert lo <= 114.2 and hi >= 152.6
+    assert all(t % 10 == 0 or t % 5 == 0 for t in ticks)
+
 
 def test_build_isin_charts_for_companies(tmp_path: Path) -> None:
     companies = [

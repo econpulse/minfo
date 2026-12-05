@@ -18,32 +18,67 @@ from database.repository import parse_flexible_date, query_timeseries_data, subt
 _FONT_STACK = "'Yoga Sans for LUKB', 'Yoga Sans for LUKB Light', Calibri, Arial, sans-serif"
 
 
-def _format_ch_value(val: float) -> str:
-    """Formatiert Achsenwerte kompakt im Schweizer Zahlenformat."""
-    abs_v = abs(val)
-    if abs_v >= 1000:
-        s = f"{val:,.0f}".replace(",", "'")
-        return s
-    if abs_v >= 100:
-        return f"{val:.1f}"
-    if abs_v >= 1:
-        return f"{val:.2f}"
-    return f"{val:.3f}"
+def _format_pretty_tick(val: float, step: float) -> str:
+    """Formatiert einen Pretty-Achsenwert passend zur Schrittweite im Schweizer Format."""
+    if abs(val) < 1e-12:
+        val = 0.0
+    if step >= 1.0 - 1e-9 and abs(val - round(val)) < 1e-6:
+        return f"{int(round(val)):,}".replace(",", "'")
+    if step >= 0.1 - 1e-9:
+        s = f"{val:,.1f}".replace(",", "'")
+        return s[:-2] if s.endswith(".0") else s
+    if step >= 0.01 - 1e-9:
+        return f"{val:,.2f}".replace(",", "'")
+    return f"{val:,.3f}".replace(",", "'")
 
 
-def _nice_y_bounds(y_min: float, y_max: float) -> tuple[float, float, float]:
-    """Berechnet saubere (min, mid, max) Y-Achsen-Grenzen."""
+def _pretty_y_ticks(
+    y_min: float,
+    y_max: float,
+    *,
+    min_ticks: int = 3,
+    max_ticks: int = 5,
+) -> tuple[float, float, list[float], float]:
+    """
+    Berechnet 'pretty' runde Y-Achsen-Ticks (mindestens 3, höchstens 5 Labels)
+    nach dem Heckbert-/Wilkinson-Prinzip (1, 2, 2.5, 5 × 10^k).
+    """
     if not (math.isfinite(y_min) and math.isfinite(y_max)):
-        return 0.0, 0.5, 1.0
+        return 0.0, 1.0, [0.0, 0.5, 1.0], 0.5
     if abs(y_max - y_min) < 1e-9:
         pad = max(abs(y_min) * 0.05, 1.0)
-        return y_min - pad, y_min, y_max + pad
+        y_min -= pad
+        y_max += pad
 
-    span = y_max - y_min
-    lo = y_min - span * 0.08
-    hi = y_max + span * 0.08
-    mid = (lo + hi) * 0.5
-    return lo, mid, hi
+    raw_span = max(y_max - y_min, 1e-9)
+    exp = math.floor(math.log10(raw_span))
+    candidates: list[tuple[int, float, float, float, list[float]]] = []
+
+    for e in range(exp - 2, exp + 2):
+        scale = 10.0 ** e
+        for mult in (1.0, 2.0, 2.5, 5.0):
+            step = mult * scale
+            lo = math.floor(y_min / step) * step
+            hi = math.ceil(y_max / step) * step
+            if hi <= lo:
+                hi = lo + step
+            n_intervals = round((hi - lo) / step)
+            n_ticks = n_intervals + 1
+            if min_ticks <= n_ticks <= max_ticks:
+                ticks = [round(lo + i * step, 10) for i in range(n_ticks)]
+                # Bevorzuge 3..4 Ticks mit möglichst geringer Leerraum-Streckung
+                efficiency = (hi - lo) / raw_span
+                score = (0 if n_ticks in (3, 4) else 1, round(efficiency, 3))
+                candidates.append((score[0], score[1], lo, hi, ticks, step))
+
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        _, _, lo, hi, ticks, step = candidates[0]
+        return lo, hi, ticks, step
+
+    # Fallback: exakt 3 gleichmässige Ticks
+    step = raw_span / 2.0
+    return y_min, y_max, [y_min, (y_min + y_max) * 0.5, y_max], step
 
 
 def render_compact_line_chart_svg(
@@ -75,7 +110,7 @@ def render_compact_line_chart_svg(
         perf_color = "#15803D" if pct >= 0 else "#B91C1C"
 
     raw_vals = [v for _, v in pts]
-    lo, mid, hi = _nice_y_bounds(min(raw_vals), max(raw_vals))
+    lo, hi, y_tick_vals, y_step = _pretty_y_ticks(min(raw_vals), max(raw_vals), min_ticks=3, max_ticks=5)
     y_span = max(hi - lo, 1e-9)
 
     # SVG-Geometrie (optimiert für kompakte Spalten mit gut lesbarer Beschriftung)
@@ -100,12 +135,12 @@ def render_compact_line_chart_svg(
     area_points = f"{coords[0][0]},{plot_b} {poly_points} {coords[-1][0]},{plot_b}"
     last_x, last_y = coords[-1]
 
-    # Gridlines + Y-Ticks (oben, mitte, unten)
-    y_ticks = [(hi, plot_t), (mid, (plot_t + plot_b) * 0.5), (lo, plot_b)]
+    # Gridlines + Pretty Y-Ticks (unten bis oben)
     grid_svg: list[str] = []
-    for idx, (val, py) in enumerate(y_ticks):
-        stroke_col = "#CBD5E1" if idx == 2 else "#E2E8F0"
-        dash = "" if idx == 2 else ' stroke-dasharray="2,2"'
+    for idx, val in enumerate(y_tick_vals):
+        py = plot_b - ((val - lo) / y_span) * plot_h
+        stroke_col = "#CBD5E1" if idx == 0 else "#E2E8F0"
+        dash = "" if idx == 0 else ' stroke-dasharray="2,2"'
         grid_svg.append(
             f'<line x1="{plot_l}" y1="{py:.1f}" x2="{plot_r}" y2="{py:.1f}" '
             f'stroke="{stroke_col}" stroke-width="0.8"{dash}/>'
@@ -113,7 +148,7 @@ def render_compact_line_chart_svg(
         grid_svg.append(
             f'<text x="{plot_l - 5:.1f}" y="{py + 3.5:.1f}" text-anchor="end" '
             f'font-family="{_FONT_STACK}" font-size="10.8" fill="#475569">'
-            f'{html.escape(_format_ch_value(val))}</text>'
+            f'{html.escape(_format_pretty_tick(val, y_step))}</text>'
         )
 
     # X-Achsen-Labels (Start, Mitte, Ende)
