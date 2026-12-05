@@ -27,10 +27,12 @@ from services.renderer import (
     DEFAULT_TEMPLATE_ID,
     compile_morgeninfo_pdf,
     compile_morgeninfo_svg,
+    invalidate_assets_cache,
 )
 from services.storage import list_imports, load_import, save_import
 
 logger = logging.getLogger("lukb_morgeninfo.import_handlers")
+_PREVIEW_MAX_COMPOSED_BLOCKS = 15
 
 
 def register_import_handlers(input: Inputs, output: Outputs, session: Session, state: SessionState) -> None:
@@ -85,6 +87,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
 
             all_errors = pre_errors + batch_res.errors
             if batch_res.documents:
+                invalidate_assets_cache()
                 state.current_doc.set(batch_res.documents[0])
                 state.imports_version.set(state.imports_version.get() + 1)
 
@@ -348,7 +351,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                     f"Geben Sie oben ein Schlagwort ein (z. B. SNB, Fed), um alle Treffer der letzten {days} Tage zusammenzustellen.",
                     style="font-size: 12.5px; color: #5A687C; margin: 0;",
                 )
-            matched_doc = compose_document_by_keyword(raw_kw, days=days)
+            matched_doc = current if (current and current.id.startswith("schlagwort_")) else compose_document_by_keyword(raw_kw, days=days)
             if matched_doc is None:
                 return ui.p(
                     f"Keine Treffer für «{raw_kw}» in den letzten {days} Tagen.",
@@ -517,12 +520,35 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         doc = state.current_doc.get()
         if doc is None:
             return ui.p("Noch keine Daten vorhanden.", style="color: #5A687C; margin-top: 12px;")
+
+        preview_doc = doc
+        preview_notice = None
+        total_blocks = len(doc.part2_companies) + len(doc.part3_macro_news)
+        if doc.source.sha256 == "composed" and total_blocks > _PREVIEW_MAX_COMPOSED_BLOCKS:
+            comp_slice = doc.part2_companies[:_PREVIEW_MAX_COMPOSED_BLOCKS]
+            rem = max(0, _PREVIEW_MAX_COMPOSED_BLOCKS - len(comp_slice))
+            macro_slice = doc.part3_macro_news[:rem]
+            preview_doc = doc.model_copy(
+                update={
+                    "part2_companies": comp_slice,
+                    "part3_macro_news": macro_slice,
+                }
+            )
+            preview_notice = ui.div(
+                f"Live-Vorschau zeigt die ersten {_PREVIEW_MAX_COMPOSED_BLOCKS} von {total_blocks} Treffern "
+                f"(der PDF-Export enthält alle {total_blocks} Treffer).",
+                style=(
+                    "margin: 10px 0 6px 0; padding: 8px 12px; border-radius: 6px; "
+                    "background: #EEF6FC; border: 1px solid #99D4ED; color: #002855; font-size: 12.5px;"
+                ),
+            )
+
         tpl_id = _active_template_id()
         chart_months = _active_chart_months()
         try:
             svg_pages = await asyncio.to_thread(
                 compile_morgeninfo_svg,
-                doc,
+                preview_doc,
                 tpl_id,
                 chart_months,
             )
@@ -540,6 +566,8 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                     ui.div(ui.HTML(svg_markup), class_="mi-typst-page"),
                 )
             )
+        if preview_notice is not None:
+            return ui.div(preview_notice, ui.div(*page_nodes, class_="mi-typst-viewport"))
         return ui.div(*page_nodes, class_="mi-typst-viewport")
 
     @output

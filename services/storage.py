@@ -11,6 +11,11 @@ from typing import Any
 from config import IMPORTS_DIR
 from schemas.morgeninfo import MorgeninfoDocument
 from services.pdf_importer import extract_author_from_paragraphs
+from services.search_index import (
+    delete_doc_from_index,
+    query_docs_meta,
+    upsert_doc_in_index,
+)
 
 
 def _doc_path(doc_id: str, base_dir: Path | None = None) -> Path:
@@ -22,11 +27,15 @@ def _doc_path(doc_id: str, base_dir: Path | None = None) -> Path:
 
 
 def save_import(doc: MorgeninfoDocument, base_dir: Path | None = None) -> Path:
-    """Speichert ein MorgeninfoDocument als formatierte JSON-Datei."""
+    """Speichert ein MorgeninfoDocument als formatierte JSON-Datei und aktualisiert den Suchindex."""
     target_dir = base_dir or IMPORTS_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
     path = _doc_path(doc.id, target_dir)
     path.write_text(doc.model_dump_json(indent=2), encoding="utf-8")
+    try:
+        upsert_doc_in_index(doc, path.stat().st_mtime_ns, base_dir=target_dir)
+    except Exception:
+        pass
     return path
 
 
@@ -46,41 +55,18 @@ def load_import(doc_id: str, base_dir: Path | None = None) -> MorgeninfoDocument
 
 
 def list_imports(base_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Listet alle gespeicherten Importe (sortiert nach Publikationsdatum & Importzeit absteigend)."""
-    target_dir = base_dir or IMPORTS_DIR
-    if not target_dir.exists():
-        return []
-
-    items: list[dict[str, Any]] = []
-    for json_file in target_dir.glob("*.json"):
-        try:
-            raw = json.loads(json_file.read_text(encoding="utf-8"))
-            source = raw.get("source") or {}
-            items.append(
-                {
-                    "id": str(raw.get("id") or json_file.stem),
-                    "filename": str(source.get("filename") or json_file.name),
-                    "publication_date": str(source.get("publication_date") or ""),
-                    "pdf_created_at": str(source.get("pdf_created_at") or ""),
-                    "imported_at": str(source.get("imported_at") or ""),
-                    "company_count": len(raw.get("part2_companies") or []),
-                    "macro_count": len(raw.get("part3_macro_news") or []),
-                }
-            )
-        except Exception:
-            continue
-
-    items.sort(
-        key=lambda item: (item["publication_date"], item["imported_at"], item["id"]),
-        reverse=True,
-    )
-    return items
+    """Listet alle gespeicherten Importe blitzschnell aus dem SQLite-Metadatenindex."""
+    return query_docs_meta(base_dir=base_dir)
 
 
 def delete_import(doc_id: str, base_dir: Path | None = None) -> bool:
-    """Löscht ein gespeichertes JSON-Dokument."""
+    """Löscht ein gespeichertes JSON-Dokument und entfernt es aus dem Suchindex."""
     path = _doc_path(doc_id, base_dir)
     if path.exists():
         path.unlink()
+        try:
+            delete_doc_from_index(doc_id, base_dir=base_dir)
+        except Exception:
+            pass
         return True
     return False

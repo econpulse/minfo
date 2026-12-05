@@ -22,10 +22,20 @@ from services.pdf_importer import resolve_isin_logo_asset
 
 _COMPILER_CACHE: dict[str, tuple[float, typst.Compiler]] = {}
 _COMPILER_LOCK = threading.RLock()
+_ASSETS_SYNCED = False
 _RENDER_CACHE_LOCK = threading.Lock()
 _PDF_RENDER_CACHE: OrderedDict[str, bytes] = OrderedDict()
 _SVG_RENDER_CACHE: OrderedDict[str, list[str]] = OrderedDict()
 _RENDER_CACHE_MAX_SIZE = 32
+
+
+def invalidate_assets_cache() -> None:
+    """Erzwingt beim nächsten Render eine erneute inkrementelle Asset-Synchronisation."""
+    global _ASSETS_SYNCED
+    with _COMPILER_LOCK:
+        _ASSETS_SYNCED = False
+        _PDF_RENDER_CACHE.clear()
+        _SVG_RENDER_CACHE.clear()
 
 DEFAULT_TEMPLATE_ID = "klassisch"
 DEFAULT_CHART_MONTHS = 12
@@ -74,6 +84,7 @@ def _sync_dir_incremental(src_dir: Path, dst_dir: Path) -> None:
 
 def _prepare_typst_workdir(template_id: str = DEFAULT_TEMPLATE_ID) -> tuple[Path, float]:
     """Synchronisiert Template, LUKB-Logo und Asset-Ordner inkrementell in das Typst-Arbeitsverzeichnis."""
+    global _ASSETS_SYNCED
     with _COMPILER_LOCK:
         TYPST_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         src_tpl = TEMPLATES_DIR / template_id / "template.typ"
@@ -93,8 +104,9 @@ def _prepare_typst_workdir(template_id: str = DEFAULT_TEMPLATE_ID) -> tuple[Path
             if not logo_dst.exists() or logo_dst.stat().st_mtime < logo_src.stat().st_mtime:
                 shutil.copy2(logo_src, logo_dst)
 
-        if ASSETS_DIR.exists():
+        if not _ASSETS_SYNCED and ASSETS_DIR.exists():
             _sync_dir_incremental(ASSETS_DIR, TYPST_CACHE_DIR / "assets")
+            _ASSETS_SYNCED = True
 
         return dst_tpl, src_mtime
 

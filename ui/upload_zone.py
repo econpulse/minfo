@@ -80,8 +80,17 @@ def upload_sidebar_ui() -> ui.Tag:
                         class_="form-control form-control-sm",
                         autocomplete="off",
                         oninput=(
-                            "if(window.Shiny&&window.Shiny.setInputValue)"
-                            "{window.Shiny.setInputValue('filter_search',this.value);}"
+                            "clearTimeout(window._miSearchTimer);"
+                            "var v=this.value;"
+                            "window._miSearchTimer=setTimeout(function(){"
+                            "if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('filter_search',v);}"
+                            "},280);"
+                        ),
+                        onkeydown=(
+                            "if(event.key==='Enter'){"
+                            "clearTimeout(window._miSearchTimer);"
+                            "if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('filter_search',this.value,{priority:'event'});}"
+                            "}"
                         ),
                     ),
                     ui.output_ui("filter_datalist_ui"),
