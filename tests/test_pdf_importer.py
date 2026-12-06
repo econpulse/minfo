@@ -181,3 +181,44 @@ def test_same_page_isin_at_fazit_height() -> None:
     assert comp.price == "CHF 275.40"
     assert comp.isin == "CH0012032048"
     assert comp.author == "Marco Estermann"
+
+
+def test_logo_versioning_preserves_changed_logos(tmp_path: Path) -> None:
+    import pymupdf
+    from services.pdf_importer import _save_extracted_logo
+
+    logos_dir = tmp_path / "logos"
+
+    def _make_pdf_with_color(rgb: tuple[int, int, int]) -> pymupdf.Document:
+        pdf = pymupdf.open()
+        page = pdf.new_page(width=200, height=200)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 12, 12), False)
+        pix.set_rect(pix.irect, rgb)
+        page.insert_image(pymupdf.Rect(10, 10, 40, 40), pixmap=pix)
+        return pdf
+
+    pdf_v1 = _make_pdf_with_color((255, 0, 0))
+    pdf_v2 = _make_pdf_with_color((0, 0, 255))
+
+    xref1 = pdf_v1[0].get_images(full=True)[0][0]
+    xref2 = pdf_v2[0].get_images(full=True)[0][0]
+
+    path1 = _save_extracted_logo(pdf_v1, xref1, "CH0126881561", logos_dir)
+    assert path1 == "logos/CH0126881561.png"
+
+    # Gleiches Logo erneut -> keine neue Datei
+    path1_again = _save_extracted_logo(pdf_v1, xref1, "CH0126881561", logos_dir)
+    assert path1_again == path1
+    assert len(list(logos_dir.iterdir())) == 1
+
+    # Geändertes Logo -> versionierte Datei <ISIN>_<hash>.png
+    path2 = _save_extracted_logo(pdf_v2, xref2, "CH0126881561", logos_dir)
+    assert path2 is not None
+    assert path2 != path1
+    assert path2.startswith("logos/CH0126881561_")
+    assert len(list(logos_dir.iterdir())) == 2
+
+    # Zweites Logo erneut -> wiederverwendet statt Duplikat
+    path2_again = _save_extracted_logo(pdf_v2, xref2, "CH0126881561", logos_dir)
+    assert path2_again == path2
+    assert len(list(logos_dir.iterdir())) == 2

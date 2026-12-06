@@ -326,20 +326,48 @@ def _save_extracted_logo(
     isin: str,
     logos_dir: Path,
 ) -> str | None:
-    """Speichert ein extrahiertes Logo unter assets/logos/<ISIN>.<ext>, falls noch keines existiert."""
+    """
+    Speichert ein extrahiertes Logo unter `assets/logos/`.
+    - Besteht ein manuelles `.svg`-Logo für die ISIN, wird dieses beibehalten.
+    - Das erste Logo einer ISIN wird als `<ISIN>.<ext>` gespeichert.
+    - Ändert sich das Logo in einer späteren Ausgabe (anderer SHA-1-Hash), wird es als
+      `<ISIN>_<sha1[:8]>.<ext>` versioniert gespeichert, sodass historische Artikel ihr Logo behalten.
+    """
     clean_isin = (isin or "").strip().upper()
     if not clean_isin:
         return None
-    existing = resolve_isin_logo_asset(clean_isin, logos_dir=logos_dir)
-    if existing:
-        return existing
+
+    svg_candidate = logos_dir / f"{clean_isin}.svg"
+    if svg_candidate.exists():
+        return f"logos/{svg_candidate.name}"
 
     extracted = _extract_image_bytes_and_ext(doc, xref)
     if not extracted:
-        return None
+        return resolve_isin_logo_asset(clean_isin, logos_dir=logos_dir)
     raw_bytes, ext = extracted
+    new_hash = hashlib.sha1(raw_bytes).hexdigest()[:8]
+
     logos_dir.mkdir(parents=True, exist_ok=True)
-    target_path = logos_dir / f"{clean_isin}.{ext}"
+    existing_for_isin = [
+        p
+        for p in sorted(logos_dir.iterdir())
+        if p.is_file()
+        and p.suffix.lower() in _LOGO_EXTENSIONS
+        and (p.stem.upper() == clean_isin or p.stem.upper().startswith(f"{clean_isin}_"))
+    ]
+
+    for existing_path in existing_for_isin:
+        try:
+            if hashlib.sha1(existing_path.read_bytes()).hexdigest()[:8] == new_hash:
+                return f"logos/{existing_path.name}"
+        except OSError:
+            continue
+
+    if not any(p.stem.upper() == clean_isin for p in existing_for_isin):
+        target_path = logos_dir / f"{clean_isin}.{ext}"
+    else:
+        target_path = logos_dir / f"{clean_isin}_{new_hash}.{ext}"
+
     target_path.write_bytes(raw_bytes)
     return f"logos/{target_path.name}"
 

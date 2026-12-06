@@ -137,15 +137,12 @@ def _prepare_payload_json(
     data = doc.model_dump()
     companies = data.get("part2_companies", [])
     for comp in companies:
+        existing = comp.get("logo_asset")
+        if existing and (ASSETS_DIR / existing).exists():
+            continue
         isin = comp.get("isin", "")
         resolved = resolve_isin_logo_asset(isin, logos_dir=LOGOS_DIR)
-        if resolved:
-            comp["logo_asset"] = resolved
-        else:
-            # Sicherstellen, dass kein veralteter Pfad auf eine fehlende Datei zeigt
-            existing = comp.get("logo_asset")
-            if existing and not (ASSETS_DIR / existing).exists():
-                comp["logo_asset"] = None
+        comp["logo_asset"] = resolved if resolved else None
 
     chart_map = build_isin_charts_for_companies(
         companies,
