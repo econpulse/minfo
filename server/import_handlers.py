@@ -1028,9 +1028,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         val = str(payload.get("rating") or "__all__") if isinstance(payload, dict) else str(payload or "__all__")
         selected_rating_pill.set(val)
 
-    @output
-    @render.ui
-    def ratings_dashboard_view() -> ui.Tag:
+    def _rating_filter_context():
         _ = state.imports_version.get()
         as_of = _active_rating_as_of()
         active_pill = selected_rating_pill.get()
@@ -1047,12 +1045,6 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         snapshots = data["snapshots"]
         history = data["history"]
         summary = data["summary"]
-
-        if not snapshots:
-            return ui.p(
-                "Keine Unternehmens-Ratings bis zum gewählten Stichtag vorhanden.",
-                style="color: #5A687C; margin-top: 12px;",
-            )
 
         def _matches_search(row: dict) -> bool:
             if not search_q:
@@ -1081,26 +1073,27 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             and _matches_pill(s["current_rating"])
             and (not only_changes or s["changed"])
         ]
+        return as_of, active_pill, snapshots, history, summary, filtered_snaps
 
-        selected_comp = selected_rating_company.get()
-        valid_keys = {s["company_key"] for s in filtered_snaps}
-        if filtered_snaps and selected_comp not in valid_keys:
-            selected_comp = filtered_snaps[0]["company_key"]
-        elif not filtered_snaps:
-            selected_comp = ""
+    def _rating_badge(rating: str) -> ui.Tag:
+        low = (rating or "").strip().lower()
+        cls = "mi-rating-badge"
+        if "favor" in low:
+            cls += " is-fav"
+        elif low == "gut":
+            cls += " is-gut"
+        elif low in ("neutral", "halten"):
+            cls += " is-neutral"
+        elif low in ("schwach", "unattraktiv", "reduzieren", "verkaufen"):
+            cls += " is-weak"
+        return ui.span(rating or "—", class_=cls)
 
-        def _rating_badge(rating: str) -> ui.Tag:
-            low = (rating or "").strip().lower()
-            cls = "mi-rating-badge"
-            if "favor" in low:
-                cls += " is-fav"
-            elif low == "gut":
-                cls += " is-gut"
-            elif low in ("neutral", "halten"):
-                cls += " is-neutral"
-            elif low in ("schwach", "unattraktiv", "reduzieren", "verkaufen"):
-                cls += " is-weak"
-            return ui.span(rating or "—", class_=cls)
+    @output
+    @render.ui
+    def ratings_kpi_view() -> ui.Tag:
+        _, active_pill, snapshots, _, summary, _ = _rating_filter_context()
+        if not snapshots:
+            return ui.div()
 
         def _make_pill_btn(label: str, value: str, count: int) -> ui.Tag:
             is_act = active_pill == value
@@ -1120,7 +1113,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         for r, cnt in summary["rating_distribution"].items():
             pill_buttons.append(_make_pill_btn(r, r, cnt))
 
-        kpi_bar = ui.div(
+        return ui.div(
             ui.div(
                 ui.div(str(summary["total_companies"]), class_="mi-kpi-val"),
                 ui.div("Titel", class_="mi-kpi-lbl"),
@@ -1140,7 +1133,24 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             class_="mi-kpi-grid",
         )
 
-        # Linke Seite: kompakte Snapshot-Liste
+    @output
+    @render.ui
+    def ratings_master_view() -> ui.Tag:
+        as_of, _, snapshots, _, _, filtered_snaps = _rating_filter_context()
+        if not snapshots:
+            return ui.p(
+                "Keine Unternehmens-Ratings bis zum gewählten Stichtag vorhanden.",
+                style="color: #5A687C; margin-top: 12px;",
+            )
+
+        with reactive.isolate():
+            selected_comp = selected_rating_company.get()
+        valid_keys = {s["company_key"] for s in filtered_snaps}
+        if filtered_snaps and selected_comp not in valid_keys:
+            selected_comp = filtered_snaps[0]["company_key"]
+        elif not filtered_snaps:
+            selected_comp = ""
+
         snap_rows = []
         for s in filtered_snaps:
             if s["changed"]:
@@ -1168,15 +1178,16 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                     class_=row_cls,
                     title="Klicken für Kurschart & Historie",
                     onclick=(
-                        f"var wrap=this.closest('.mi-rating-table-wrap');"
-                        f"if(wrap){{window._miRatingScrollTop=wrap.scrollTop;}}"
+                        f"var tbody=this.parentElement;"
+                        f"if(tbody){{tbody.querySelectorAll('tr.is-selected-row').forEach(function(r){{r.classList.remove('is-selected-row');}});}}"
+                        f"this.classList.add('is-selected-row');"
                         f"if(window.Shiny&&window.Shiny.setInputValue)"
                         f"{{var p={pick_payload};p.ts=Date.now();window.Shiny.setInputValue('rating_pick_company',p,{{priority:'event'}});}}"
                     ),
                 )
             )
 
-        master_panel = ui.div(
+        return ui.div(
             ui.div(
                 f"Stand per {as_of or 'heute'} ({len(filtered_snaps)} Titel)",
                 class_="mi-rating-panel-title",
@@ -1201,79 +1212,87 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             class_="mi-rating-master",
         )
 
-        # Rechte Seite: Detail-Ansicht (Kurschart + Kommentar-Historie für ausgewählten Titel)
+    @output
+    @render.ui
+    def ratings_detail_view() -> ui.Tag:
+        as_of, _, snapshots, history, _, filtered_snaps = _rating_filter_context()
+        if not snapshots:
+            return ui.div()
+
+        selected_comp = selected_rating_company.get()
+        valid_keys = {s["company_key"] for s in filtered_snaps}
+        if filtered_snaps and selected_comp not in valid_keys:
+            selected_comp = filtered_snaps[0]["company_key"]
+        elif not filtered_snaps:
+            selected_comp = ""
+
         snap_match = next((s for s in filtered_snaps if s["company_key"] == selected_comp), None)
-        if snap_match is not None:
-            comp_hist_desc = [h for h in history if h["company_key"] == selected_comp]
-            comp_obs_asc = sorted(
-                comp_hist_desc,
-                key=lambda h: (h["publication_date"], h["doc_id"], h["block_order"]),
-            )
-            svg_markup = render_rating_phase_chart_svg(
-                isin=snap_match["isin"],
-                company_name=snap_match["company_name"],
-                observations=comp_obs_asc,
-                as_of_date=as_of or None,
-            )
-            chart_body = (
-                ui.HTML(svg_markup)
-                if svg_markup
-                else ui.p(
-                    f"Keine ausreichenden Kursdaten für {snap_match['isin'] or snap_match['company_name']} in der Zeitreihen-DB.",
-                    style="color: #5A687C; font-size: 12.5px; margin: 4px 0 8px 0;",
-                )
-            )
-
-            timeline_items = []
-            for h in comp_hist_desc:
-                badge = (
-                    ui.span(f"{h['previous_rating']} → {h['rating']}", class_="mi-change-pill")
-                    if h["is_change"]
-                    else _rating_badge(h["rating"])
-                )
-                timeline_items.append(
-                    ui.div(
-                        ui.div(
-                            ui.span(h["publication_date"], style="font-weight: 600; color: #002855; font-size: 12px;"),
-                            badge,
-                            ui.span(h["price"] or "", style="font-size: 12px; color: #475569; margin-left: auto;"),
-                            class_="mi-timeline-head",
-                        ),
-                        ui.div(h["headline"], style="font-size: 12.5px; color: #1E293B; margin-top: 2px;")
-                        if h["headline"]
-                        else None,
-                        ui.div(f"Autor: {h['author']}", style="font-size: 11px; color: #64748B; margin-top: 2px;")
-                        if h["author"]
-                        else None,
-                        class_="mi-timeline-item",
-                    )
-                )
-
-            detail_panel = ui.div(
-                ui.div(
-                    ui.div(
-                        ui.strong(snap_match["company_name"]),
-                        _rating_badge(snap_match["current_rating"]),
-                        style="display: flex; align-items: center; gap: 8px;",
-                    ),
-                    ui.span(
-                        f"{snap_match['observations_count']} Kommentar(e) · {snap_match['changes_count']} Wechsel",
-                        style="font-size: 11.5px; color: #5A687C;",
-                    ),
-                    class_="mi-rating-chart-header",
-                ),
-                chart_body,
-                ui.div("Kommentar- & Rating-Verlauf", class_="mi-rating-panel-title", style="margin-top: 12px;"),
-                ui.div(*timeline_items, class_="mi-timeline-list"),
-                class_="mi-rating-detail",
-            )
-        else:
-            detail_panel = ui.div(
+        if snap_match is None:
+            return ui.div(
                 ui.p("Wählen Sie links einen Titel aus, um Kursverlauf und Historie zu sehen.", style="color: #5A687C; margin: 0;"),
                 class_="mi-rating-detail",
             )
 
+        comp_hist_desc = [h for h in history if h["company_key"] == selected_comp]
+        comp_obs_asc = sorted(
+            comp_hist_desc,
+            key=lambda h: (h["publication_date"], h["doc_id"], h["block_order"]),
+        )
+        svg_markup = render_rating_phase_chart_svg(
+            isin=snap_match["isin"],
+            company_name=snap_match["company_name"],
+            observations=comp_obs_asc,
+            as_of_date=as_of or None,
+        )
+        chart_body = (
+            ui.HTML(svg_markup)
+            if svg_markup
+            else ui.p(
+                f"Keine ausreichenden Kursdaten für {snap_match['isin'] or snap_match['company_name']} in der Zeitreihen-DB.",
+                style="color: #5A687C; font-size: 12.5px; margin: 4px 0 8px 0;",
+            )
+        )
+
+        timeline_items = []
+        for h in comp_hist_desc:
+            badge = (
+                ui.span(f"{h['previous_rating']} → {h['rating']}", class_="mi-change-pill")
+                if h["is_change"]
+                else _rating_badge(h["rating"])
+            )
+            timeline_items.append(
+                ui.div(
+                    ui.div(
+                        ui.span(h["publication_date"], style="font-weight: 600; color: #002855; font-size: 12px;"),
+                        badge,
+                        ui.span(h["price"] or "", style="font-size: 12px; color: #475569; margin-left: auto;"),
+                        class_="mi-timeline-head",
+                    ),
+                    ui.div(h["headline"], style="font-size: 12.5px; color: #1E293B; margin-top: 2px;")
+                    if h["headline"]
+                    else None,
+                    ui.div(f"Autor: {h['author']}", style="font-size: 11px; color: #64748B; margin-top: 2px;")
+                    if h["author"]
+                    else None,
+                    class_="mi-timeline-item",
+                )
+            )
+
         return ui.div(
-            kpi_bar,
-            ui.div(master_panel, detail_panel, class_="mi-rating-grid"),
+            ui.div(
+                ui.div(
+                    ui.strong(snap_match["company_name"]),
+                    _rating_badge(snap_match["current_rating"]),
+                    style="display: flex; align-items: center; gap: 8px;",
+                ),
+                ui.span(
+                    f"{snap_match['observations_count']} Kommentar(e) · {snap_match['changes_count']} Wechsel",
+                    style="font-size: 11.5px; color: #5A687C;",
+                ),
+                class_="mi-rating-chart-header",
+            ),
+            chart_body,
+            ui.div("Kommentar- & Rating-Verlauf", class_="mi-rating-panel-title", style="margin-top: 12px;"),
+            ui.div(*timeline_items, class_="mi-timeline-list"),
+            class_="mi-rating-detail",
         )

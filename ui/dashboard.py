@@ -119,7 +119,12 @@ def dashboard_ui() -> ui.Tag:
                             ),
                             class_="mi-rating-toolbar",
                         ),
-                        ui.output_ui("ratings_dashboard_view"),
+                        ui.output_ui("ratings_kpi_view"),
+                        ui.div(
+                            ui.output_ui("ratings_master_view"),
+                            ui.output_ui("ratings_detail_view"),
+                            class_="mi-rating-grid",
+                        ),
                         style="padding-top: 12px;",
                     ),
                 ),
