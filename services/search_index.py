@@ -291,6 +291,62 @@ def sync_index(base_dir: Path | None = None, *, force: bool = False) -> Path:
             conn.close()
 
 
+def reapply_company_mappings_in_index(base_dir: Path | None = None) -> int:
+    """
+    Aktualisiert `company_key`, `company_name` und `isin` für alle Unternehmensblöcke
+    direkt in `blocks_meta` ohne Disk-Reads, Pydantic-Validierung oder FTS5-Rebuild.
+    """
+    target_dir = _resolve_imports_dir(base_dir)
+    db_path = sync_index(target_dir)
+    mappings = load_mappings(base_dir=target_dir)
+
+    with _DB_LOCK:
+        conn = _connect(db_path)
+        try:
+            rows = conn.execute(
+                """
+                SELECT block_uid, company_key, company_name, isin, block_json
+                FROM blocks_meta
+                WHERE kind = 'company'
+                """
+            ).fetchall()
+
+            updates: list[tuple[str, str, str, str]] = []
+            for r in rows:
+                try:
+                    payload = json.loads(r["block_json"])
+                except Exception:
+                    continue
+                raw_isin = str(payload.get("isin") or "").strip().upper()
+                raw_name = str(payload.get("company_name") or "").strip()
+                new_key, canon_name, prim_isin = resolve_canonical_company(
+                    raw_isin, raw_name, mappings=mappings
+                )
+                new_name = canon_name or raw_name or prim_isin or raw_isin
+                new_isin = prim_isin or raw_isin
+                if (
+                    new_key != str(r["company_key"])
+                    or new_name != str(r["company_name"])
+                    or new_isin != str(r["isin"])
+                ):
+                    updates.append((new_key, new_name, new_isin, str(r["block_uid"])))
+
+            if updates:
+                with conn:
+                    conn.executemany(
+                        """
+                        UPDATE blocks_meta
+                        SET company_key = ?, company_name = ?, isin = ?
+                        WHERE block_uid = ?
+                        """,
+                        updates,
+                    )
+            _LAST_SYNC_TS[str(db_path)] = time.monotonic()
+            return len(updates)
+        finally:
+            conn.close()
+
+
 def query_docs_meta(base_dir: Path | None = None) -> list[dict[str, Any]]:
     db_path = sync_index(base_dir)
     with _DB_LOCK:

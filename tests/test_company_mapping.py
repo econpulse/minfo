@@ -18,7 +18,7 @@ from services.company_mapping import (
 )
 from services.composer import compose_document_filtered, list_available_companies
 from services.rating_tracker import build_rating_dashboard_data
-from services.search_index import sync_index
+from services.search_index import reapply_company_mappings_in_index, sync_index
 from services.storage import save_import
 
 
@@ -138,7 +138,8 @@ def test_company_mapping_isin_split_name_change_and_backup(tmp_path: Path) -> No
 
     # 7. Löschen trennt die ISINs nach Re-Sync wieder sauber
     assert delete_mapping(m1.id, base_dir=imp_dir) is True
-    sync_index(imp_dir, force=True)
+    updated_rows = reapply_company_mappings_in_index(imp_dir)
+    assert updated_rows >= 1
     assert len(list_available_companies(days=0, base_dir=imp_dir)) == 3
 
 

@@ -47,7 +47,7 @@ from services.renderer import (
     compile_morgeninfo_svg,
     invalidate_assets_cache,
 )
-from services.search_index import sync_index
+from services.search_index import reapply_company_mappings_in_index
 from services.storage import list_imports, load_import, save_import
 
 logger = logging.getLogger("lukb_morgeninfo.import_handlers")
@@ -1325,7 +1325,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 aliases=aliases,
                 note=note,
             )
-            await asyncio.to_thread(sync_index, None, force=True)
+            await asyncio.to_thread(reapply_company_mappings_in_index)
             ui.update_text("map_canonical_name", value="")
             ui.update_text("map_primary_isin", value="")
             ui.update_text("map_isins", value="")
@@ -1347,7 +1347,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         try:
             removed = await asyncio.to_thread(delete_mapping, mapping_id)
             if removed:
-                await asyncio.to_thread(sync_index, None, force=True)
+                await asyncio.to_thread(reapply_company_mappings_in_index)
                 state.imports_version.set(state.imports_version.get() + 1)
                 ui.notification_show("Mapping entfernt und Index aktualisiert.", type="message", duration=3)
         except Exception as exc:
