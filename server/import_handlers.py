@@ -21,6 +21,12 @@ from services.author_backfill import (
     get_missing_authors_overview,
 )
 from services.backup import export_backup_zip, import_backup_zip
+from services.rating_tracker import (
+    build_rating_dashboard_data,
+    export_rating_history_csv,
+    export_rating_snapshot_csv,
+    render_rating_phase_chart_svg,
+)
 from services.composer import (
     compose_document_filtered,
     list_available_authors,
@@ -545,6 +551,27 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     def download_backup_zip():
         yield export_backup_zip()
 
+    def _active_rating_as_of() -> str:
+        try:
+            val = input.rating_as_of_date()
+            if hasattr(val, "isoformat"):
+                return val.isoformat()
+            return str(val or "").strip()
+        except Exception:
+            return ""
+
+    @render.download(
+        filename=lambda: f"lukb_rating_snapshot_{_active_rating_as_of() or date.today().isoformat()}.csv"
+    )
+    def download_rating_snapshot_csv():
+        yield export_rating_snapshot_csv(as_of_date=_active_rating_as_of() or None)
+
+    @render.download(
+        filename=lambda: f"lukb_rating_historie_{_active_rating_as_of() or date.today().isoformat()}.csv"
+    )
+    def download_rating_history_csv():
+        yield export_rating_history_csv(as_of_date=_active_rating_as_of() or None)
+
     @reactive.effect
     @reactive.event(input.backup_zip_upload)
     async def _on_backup_zip_upload() -> None:
@@ -982,4 +1009,272 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             ui.h4("Teil 3 — Fokus & Makro ohne Autor", class_="mi-section-heading", style="margin-top: 20px;"),
             *(macro_rows or [ui.p("Alle Fokus-&-Makro-Beiträge haben einen Autor.", style="color: #5A687C;")]),
             style="padding-top: 12px;",
+        )
+
+    @reactive.effect
+    def _sync_rating_company_choices() -> None:
+        _ = state.imports_version.get()
+        choices: dict[str, str] = {"__none__": "— Unternehmen wählen —"}
+        for c in list_available_companies(days=0, sort_by="alpha_asc"):
+            key = str(c.get("key") or "").strip()
+            name = str(c.get("company_name") or key).strip()
+            isin = str(c.get("isin") or "").strip()
+            if key:
+                choices[key] = f"{name} ({isin})" if isin else name
+        with reactive.isolate():
+            try:
+                cur = str(input.rating_selected_company() or "__none__")
+            except Exception:
+                cur = "__none__"
+        ui.update_selectize(
+            "rating_selected_company",
+            choices=choices,
+            selected=cur if cur in choices else "__none__",
+        )
+
+    @reactive.effect
+    @reactive.event(input.rating_pick_company)
+    def _on_rating_pick_company() -> None:
+        payload = input.rating_pick_company()
+        key = str(payload.get("key") or "__none__") if isinstance(payload, dict) else str(payload or "__none__")
+        ui.update_selectize("rating_selected_company", selected=key)
+
+    @output
+    @render.ui
+    def ratings_dashboard_view() -> ui.Tag:
+        _ = state.imports_version.get()
+        as_of = _active_rating_as_of()
+        try:
+            selected_comp = str(input.rating_selected_company() or "__none__").strip()
+        except Exception:
+            selected_comp = "__none__"
+        try:
+            search_q = str(input.rating_search() or "").strip().lower()
+        except Exception:
+            search_q = ""
+        try:
+            only_changes = bool(input.rating_only_changes())
+        except Exception:
+            only_changes = False
+
+        data = build_rating_dashboard_data(as_of_date=as_of or None)
+        snapshots = data["snapshots"]
+        history = data["history"]
+        summary = data["summary"]
+
+        if not snapshots:
+            return ui.p(
+                "Keine Unternehmens-Ratings bis zum gewählten Stichtag vorhanden.",
+                style="color: #5A687C; margin-top: 12px;",
+            )
+
+        def _matches_search(row: dict) -> bool:
+            if not search_q:
+                return True
+            hay = " ".join(
+                [
+                    str(row.get("company_name") or ""),
+                    str(row.get("isin") or ""),
+                    str(row.get("current_rating") or row.get("rating") or ""),
+                    str(row.get("previous_rating") or ""),
+                ]
+            ).lower()
+            return search_q in hay
+
+        filtered_snaps = [
+            s
+            for s in snapshots
+            if _matches_search(s) and (not only_changes or s["changed"])
+        ]
+        filtered_hist = [
+            h
+            for h in history
+            if _matches_search(h)
+            and (not only_changes or h["is_change"])
+            and (selected_comp == "__none__" or h["company_key"] == selected_comp)
+        ]
+
+        def _rating_badge(rating: str) -> ui.Tag:
+            low = (rating or "").strip().lower()
+            cls = "mi-rating-badge"
+            if "favor" in low:
+                cls += " is-fav"
+            elif low == "gut":
+                cls += " is-gut"
+            elif low in ("neutral", "halten"):
+                cls += " is-neutral"
+            elif low in ("schwach", "unattraktiv", "reduzieren", "verkaufen"):
+                cls += " is-weak"
+            return ui.span(rating or "—", class_=cls)
+
+        dist_pills = [
+            ui.span(f"{r}: {cnt}", class_="mi-pill")
+            for r, cnt in summary["rating_distribution"].items()
+        ]
+
+        kpi_bar = ui.div(
+            ui.div(
+                ui.div(str(summary["total_companies"]), class_="mi-kpi-val"),
+                ui.div("Erfasste Titel", class_="mi-kpi-lbl"),
+                class_="mi-kpi-card",
+            ),
+            ui.div(
+                ui.div(str(summary["total_observations"]), class_="mi-kpi-val"),
+                ui.div("Kommentar-Snapshots", class_="mi-kpi-lbl"),
+                class_="mi-kpi-card",
+            ),
+            ui.div(
+                ui.div(str(summary["total_changes"]), class_="mi-kpi-val"),
+                ui.div("Rating-Wechsel", class_="mi-kpi-lbl"),
+                class_="mi-kpi-card",
+            ),
+            ui.div(*dist_pills, class_="mi-meta-pills", style="align-self: center;"),
+            class_="mi-kpi-grid",
+        )
+
+        chart_panel = None
+        if selected_comp != "__none__":
+            snap_match = next((s for s in snapshots if s["company_key"] == selected_comp), None)
+            if snap_match is not None:
+                comp_obs_asc = sorted(
+                    [h for h in history if h["company_key"] == selected_comp],
+                    key=lambda h: (h["publication_date"], h["doc_id"], h["block_order"]),
+                )
+                svg_markup = render_rating_phase_chart_svg(
+                    isin=snap_match["isin"],
+                    company_name=snap_match["company_name"],
+                    observations=comp_obs_asc,
+                    as_of_date=as_of or None,
+                )
+                close_js = (
+                    "if(window.Shiny&&window.Shiny.setInputValue){"
+                    "window.Shiny.setInputValue('rating_pick_company',{key:'__none__',ts:Date.now()},{priority:'event'});"
+                    "}"
+                )
+                chart_body = (
+                    ui.HTML(svg_markup)
+                    if svg_markup
+                    else ui.p(
+                        f"Keine ausreichenden Kursdaten für {snap_match['company_name']} ({snap_match['isin'] or 'ohne ISIN'}) in der Zeitreihen-Datenbank gefunden.",
+                        style="color: #5A687C; font-size: 13px; margin: 8px 0 0 0;",
+                    )
+                )
+                chart_panel = ui.div(
+                    ui.div(
+                        ui.div(
+                            ui.strong(f"Kursverlauf & Rating-Phasen: {snap_match['company_name']}"),
+                            _rating_badge(snap_match["current_rating"]),
+                            style="display: flex; align-items: center; gap: 8px;",
+                        ),
+                        ui.tags.button(
+                            "Auswahl aufheben",
+                            type="button",
+                            class_="btn btn-outline-secondary btn-sm",
+                            onclick=close_js,
+                        ),
+                        class_="mi-rating-chart-header",
+                    ),
+                    chart_body,
+                    class_="mi-rating-chart-card",
+                )
+
+        snap_rows = []
+        for s in filtered_snaps:
+            change_cell = (
+                ui.span(f"{s['previous_rating']} → {s['current_rating']} ({s['last_change_date']})", class_="mi-change-pill")
+                if s["changed"]
+                else ui.span("unverändert", style="color: #64748B; font-size: 12px;")
+            )
+            pick_payload = json.dumps({"key": s["company_key"], "ts": 0})
+            row_cls = "is-clickable is-selected-row" if s["company_key"] == selected_comp else "is-clickable"
+            snap_rows.append(
+                ui.tags.tr(
+                    ui.tags.td(ui.strong(s["company_name"])),
+                    ui.tags.td(s["isin"], style="font-family: monospace; font-size: 12px;"),
+                    ui.tags.td(_rating_badge(s["current_rating"])),
+                    ui.tags.td(change_cell),
+                    ui.tags.td(s["rating_date"]),
+                    ui.tags.td(s["price"] or "—", style="text-align: right;"),
+                    ui.tags.td(str(s["observations_count"]), style="text-align: right;"),
+                    class_=row_cls,
+                    title="Klicken, um Kurschart & Rating-Phasen anzuzeigen",
+                    onclick=(
+                        f"if(window.Shiny&&window.Shiny.setInputValue)"
+                        f"{{var p={pick_payload};p.ts=Date.now();window.Shiny.setInputValue('rating_pick_company',p,{{priority:'event'}});}}"
+                    ),
+                )
+            )
+
+        snap_table = ui.div(
+            ui.tags.table(
+                ui.tags.thead(
+                    ui.tags.tr(
+                        ui.tags.th("Unternehmen"),
+                        ui.tags.th("ISIN"),
+                        ui.tags.th("Rating (Stichtag)"),
+                        ui.tags.th("Letzter Wechsel"),
+                        ui.tags.th("Stand"),
+                        ui.tags.th("Kurs", style="text-align: right;"),
+                        ui.tags.th("Kommentare", style="text-align: right;"),
+                    )
+                ),
+                ui.tags.tbody(*snap_rows),
+                class_="table table-sm table-hover mi-rating-table",
+            ),
+            class_="mi-rating-table-wrap",
+        )
+
+        hist_rows = []
+        for h in filtered_hist[:200]:
+            change_tag = (
+                ui.span(f"{h['previous_rating']} → {h['rating']}", class_="mi-change-pill")
+                if h["is_change"]
+                else _rating_badge(h["rating"])
+            )
+            hist_rows.append(
+                ui.tags.tr(
+                    ui.tags.td(h["publication_date"]),
+                    ui.tags.td(h["company_name"]),
+                    ui.tags.td(h["isin"], style="font-family: monospace; font-size: 12px;"),
+                    ui.tags.td(change_tag),
+                    ui.tags.td(h["price"] or "—", style="text-align: right;"),
+                    ui.tags.td(h["author"] or "—"),
+                    ui.tags.td(h["headline"], style="max-width: 280px;"),
+                )
+            )
+
+        hist_table = ui.div(
+            ui.tags.table(
+                ui.tags.thead(
+                    ui.tags.tr(
+                        ui.tags.th("Datum"),
+                        ui.tags.th("Unternehmen"),
+                        ui.tags.th("ISIN"),
+                        ui.tags.th("Rating / Wechsel"),
+                        ui.tags.th("Kurs", style="text-align: right;"),
+                        ui.tags.th("Autor"),
+                        ui.tags.th("Kommentar-Headline"),
+                    )
+                ),
+                ui.tags.tbody(*hist_rows),
+                class_="table table-sm table-hover mi-rating-table",
+            ),
+            class_="mi-rating-table-wrap",
+        )
+
+        return ui.div(
+            kpi_bar,
+            *( [chart_panel] if chart_panel is not None else [] ),
+            ui.h4(
+                f"Aktueller Rating-Stand per {as_of or 'heute'} ({len(filtered_snaps)} Titel)",
+                class_="mi-section-heading",
+            ),
+            snap_table if filtered_snaps else ui.p("Keine passenden Titel gefunden.", style="color: #5A687C;"),
+            ui.h4(
+                f"Rating-Historie ({len(filtered_hist)} Einträge"
+                + (", zeige neueste 200)" if len(filtered_hist) > 200 else ")"),
+                class_="mi-section-heading",
+                style="margin-top: 20px;",
+            ),
+            hist_table if filtered_hist else ui.p("Keine Historien-Einträge für diesen Filter.", style="color: #5A687C;"),
         )

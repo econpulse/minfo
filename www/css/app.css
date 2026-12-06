@@ -618,3 +618,144 @@ mark.mi-hl {
   width: 190px;
 }
 
+.mi-rating-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.mi-rating-controls {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mi-rating-controls .form-group {
+  margin-bottom: 0;
+}
+
+.mi-rating-exports {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mi-kpi-grid {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.mi-kpi-card {
+  background: #F8FAFC;
+  border: 1px solid var(--lukb-border, #CBD5E1);
+  border-radius: 8px;
+  padding: 8px 14px;
+  min-width: 120px;
+}
+
+.mi-kpi-val {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--lukb-navy, #002855);
+  line-height: 1.2;
+}
+
+.mi-kpi-lbl {
+  font-size: 11.5px;
+  color: var(--lukb-muted, #5A687C);
+}
+
+.mi-rating-table-wrap {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--lukb-border, #CBD5E1);
+  border-radius: 8px;
+}
+
+.mi-rating-table {
+  margin-bottom: 0;
+  font-size: 12.5px;
+}
+
+.mi-rating-table thead th {
+  position: sticky;
+  top: 0;
+  background: #F1F5F9;
+  color: var(--lukb-navy, #002855);
+  font-weight: 600;
+  z-index: 1;
+}
+
+.mi-rating-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #E2E8F0;
+  color: #1E293B;
+}
+
+.mi-rating-badge.is-fav {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.mi-rating-badge.is-gut {
+  background: #E0F2FE;
+  color: #075985;
+}
+
+.mi-rating-badge.is-neutral {
+  background: #FEF3C7;
+  color: #92400E;
+}
+
+.mi-rating-badge.is-weak {
+  background: #FEE2E2;
+  color: #991B1B;
+}
+
+.mi-change-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #FEF9C3;
+  color: #854D0E;
+  border: 1px solid #FDE047;
+}
+
+.mi-rating-chart-card {
+  background: #FFFFFF;
+  border: 1px solid var(--lukb-border, #CBD5E1);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.mi-rating-chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.mi-rating-table tbody tr.is-clickable {
+  cursor: pointer;
+}
+
+.mi-rating-table tbody tr.is-selected-row {
+  background: #EEF6FC !important;
+}
+

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from shiny import ui
 
 from services.renderer import DEFAULT_TEMPLATE_ID, list_available_templates
@@ -73,6 +74,62 @@ def dashboard_ui() -> ui.Tag:
                 ui.nav_panel(
                     "Fehlende Autoren",
                     ui.output_ui("missing_authors_view"),
+                ),
+                ui.nav_panel(
+                    "Ratings",
+                    ui.div(
+                        ui.div(
+                            ui.div(
+                                ui.input_date(
+                                    "rating_as_of_date",
+                                    "Stichtag",
+                                    value=date.today().isoformat(),
+                                    width="160px",
+                                    language="de",
+                                    format="yyyy-mm-dd",
+                                ),
+                                ui.input_selectize(
+                                    "rating_selected_company",
+                                    "Unternehmen (Kurschart)",
+                                    choices={"__none__": "— Unternehmen wählen —"},
+                                    selected="__none__",
+                                    width="240px",
+                                    options={"openOnFocus": True},
+                                ),
+                                ui.input_text(
+                                    "rating_search",
+                                    "Titel / ISIN / Rating",
+                                    placeholder="z. B. Swiss Re, favorisiert…",
+                                    width="200px",
+                                ),
+                                ui.div(
+                                    ui.input_checkbox(
+                                        "rating_only_changes",
+                                        "Nur Rating-Wechsel",
+                                        value=False,
+                                    ),
+                                    style="padding-top: 24px;",
+                                ),
+                                class_="mi-rating-controls",
+                            ),
+                            ui.div(
+                                ui.download_button(
+                                    "download_rating_snapshot_csv",
+                                    "Snapshot (CSV)",
+                                    class_="btn btn-primary btn-sm",
+                                ),
+                                ui.download_button(
+                                    "download_rating_history_csv",
+                                    "Historie (CSV)",
+                                    class_="btn btn-outline-primary btn-sm",
+                                ),
+                                class_="mi-rating-exports",
+                            ),
+                            class_="mi-rating-toolbar",
+                        ),
+                        ui.output_ui("ratings_dashboard_view"),
+                        style="padding-top: 12px;",
+                    ),
                 ),
                 ui.nav_panel(
                     "Backup & Wiederherstellung",
