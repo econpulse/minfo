@@ -18,6 +18,7 @@ from typing import Any, Sequence
 
 from database.repository import parse_flexible_date, query_timeseries_data, subtract_months
 from services.chart_generator import _format_pretty_tick, _pretty_y_ticks
+from services.company_mapping import get_linked_isins
 from services.search_index import _DB_LOCK, _connect, sync_index
 
 
@@ -323,13 +324,15 @@ def render_rating_phase_chart_svg(
             if isinstance(d, date) and d <= ref_dt and math.isfinite(float(v))
         ]
     else:
-        ts_map = query_timeseries_data([clean_isin], start_date=start_dt, end_date=ref_dt)
-        raw_points = ts_map.get(clean_isin, {}).get("points", [])
-        pts = [
-            (d, float(v))
-            for d, v in raw_points
-            if isinstance(d, date) and math.isfinite(float(v))
-        ]
+        linked_isins = get_linked_isins(clean_isin, company_name)
+        ts_map = query_timeseries_data(linked_isins, start_date=start_dt, end_date=ref_dt)
+        merged_by_date: dict[date, float] = {}
+        # Rückwärts iterieren, damit die primäre ISIN (Index 0) bei Überschneidungen gewinnt
+        for sym in reversed(linked_isins):
+            for d, v in ts_map.get(sym, {}).get("points", []):
+                if isinstance(d, date) and math.isfinite(float(v)):
+                    merged_by_date[d] = float(v)
+        pts = sorted(merged_by_date.items(), key=lambda item: item[0])
 
     if len(pts) < 2:
         return None

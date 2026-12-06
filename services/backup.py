@@ -15,6 +15,7 @@ from typing import Literal
 
 from config import ASSETS_DIR, IMPORTS_DIR
 from schemas.morgeninfo import MorgeninfoDocument
+from services.company_mapping import _mapping_file_path, load_mappings, save_mappings, CompanyMappingEntry
 from services.renderer import invalidate_assets_cache
 from services.search_index import sync_index
 
@@ -62,6 +63,10 @@ def export_backup_zip(
             rel = lf.relative_to(logos_dir).as_posix()
             zf.write(lf, arcname=f"assets/logos/{rel}")
 
+        mapping_file = _mapping_file_path(target_imports)
+        if mapping_file.exists():
+            zf.write(mapping_file, arcname="company_mappings.json")
+
     return buf.getvalue()
 
 
@@ -104,11 +109,21 @@ def import_backup_zip(
         staged_imports: list[tuple[str, bytes]] = []
         staged_macros: list[tuple[Path, bytes]] = []
         staged_logos: list[tuple[Path, bytes]] = []
+        staged_mappings: list[CompanyMappingEntry] | None = None
         skipped = 0
 
         for info in infos:
             name = info.filename.replace("\\", "/")
             if name == "manifest.json":
+                continue
+
+            if name == "company_mappings.json":
+                try:
+                    raw_m = json.loads(zf.read(info).decode("utf-8"))
+                    if isinstance(raw_m, list):
+                        staged_mappings = [CompanyMappingEntry.model_validate(item) for item in raw_m]
+                except Exception:
+                    skipped += 1
                 continue
 
             rel_imp = _safe_rel_path(name, "imports/")
@@ -158,6 +173,15 @@ def import_backup_zip(
             if logos_dir in dest.parents:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(content)
+
+        if staged_mappings is not None:
+            if mode == "replace":
+                save_mappings(staged_mappings, base_dir=target_imports)
+            else:
+                existing_maps = {m.id: m for m in load_mappings(base_dir=target_imports)}
+                for m in staged_mappings:
+                    existing_maps[m.id] = m
+                save_mappings(list(existing_maps.values()), base_dir=target_imports)
 
     sync_index(target_imports, force=True)
     invalidate_assets_cache()

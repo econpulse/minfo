@@ -838,3 +838,52 @@ mark.mi-hl {
   gap: 8px;
 }
 
+.mi-map-card {
+  background: #F8FAFC;
+  border: 1px solid var(--lukb-border, #CBD5E1);
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.mi-map-row-2col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.mi-map-row-3col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+@media (max-width: 900px) {
+  .mi-map-row-2col,
+  .mi-map-row-3col {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mi-map-row-2col .form-group,
+.mi-map-row-3col .form-group {
+  margin-bottom: 0;
+}
+
+.mi-map-row-2col .control-label,
+.mi-map-row-3col .control-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lukb-navy, #002855);
+  margin-bottom: 4px;
+}
+
+.mi-map-actions {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+

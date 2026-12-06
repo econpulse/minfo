@@ -21,6 +21,12 @@ from services.author_backfill import (
     get_missing_authors_overview,
 )
 from services.backup import export_backup_zip, import_backup_zip
+from services.company_mapping import (
+    delete_mapping,
+    find_mapping_candidates,
+    load_mappings,
+    upsert_mapping,
+)
 from services.rating_tracker import (
     build_rating_dashboard_data,
     export_rating_history_csv,
@@ -41,6 +47,7 @@ from services.renderer import (
     compile_morgeninfo_svg,
     invalidate_assets_cache,
 )
+from services.search_index import sync_index
 from services.storage import list_imports, load_import, save_import
 
 logger = logging.getLogger("lukb_morgeninfo.import_handlers")
@@ -1295,4 +1302,196 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             ui.div("Kommentar- & Rating-Verlauf", class_="mi-rating-panel-title", style="margin-top: 12px;"),
             ui.div(*timeline_items, class_="mi-timeline-list"),
             class_="mi-rating-detail",
+        )
+
+    @reactive.effect
+    @reactive.event(input.save_company_mapping)
+    async def _on_save_company_mapping() -> None:
+        canon_name = str(input.map_canonical_name() or "").strip()
+        if not canon_name:
+            ui.notification_show("Bitte einen kanonischen Unternehmensnamen angeben.", type="warning", duration=4)
+            return
+        prim_isin = str(input.map_primary_isin() or "").strip().upper()
+        isins = [s.strip() for s in str(input.map_isins() or "").split(",") if s.strip()]
+        aliases = [s.strip() for s in str(input.map_aliases() or "").split(",") if s.strip()]
+        note = str(input.map_note() or "").strip()
+
+        try:
+            await asyncio.to_thread(
+                upsert_mapping,
+                canonical_name=canon_name,
+                primary_isin=prim_isin,
+                isins=isins,
+                aliases=aliases,
+                note=note,
+            )
+            await asyncio.to_thread(sync_index, None, force=True)
+            ui.update_text("map_canonical_name", value="")
+            ui.update_text("map_primary_isin", value="")
+            ui.update_text("map_isins", value="")
+            ui.update_text("map_aliases", value="")
+            ui.update_text("map_note", value="")
+            state.imports_version.set(state.imports_version.get() + 1)
+            ui.notification_show(f"Mapping für «{canon_name}» gespeichert und Index aktualisiert.", type="message", duration=4)
+        except Exception as exc:
+            logger.exception("Mapping konnte nicht gespeichert werden")
+            ui.notification_show(f"Fehler beim Speichern: {exc}", type="error", duration=5)
+
+    @reactive.effect
+    @reactive.event(input.delete_company_mapping)
+    async def _on_delete_company_mapping() -> None:
+        payload = input.delete_company_mapping()
+        mapping_id = str(payload.get("id") or "") if isinstance(payload, dict) else str(payload or "")
+        if not mapping_id:
+            return
+        try:
+            removed = await asyncio.to_thread(delete_mapping, mapping_id)
+            if removed:
+                await asyncio.to_thread(sync_index, None, force=True)
+                state.imports_version.set(state.imports_version.get() + 1)
+                ui.notification_show("Mapping entfernt und Index aktualisiert.", type="message", duration=3)
+        except Exception as exc:
+            logger.exception("Mapping konnte nicht gelöscht werden")
+            ui.notification_show(f"Fehler beim Löschen: {exc}", type="error", duration=5)
+
+    @reactive.effect
+    @reactive.event(input.use_mapping_candidate)
+    def _on_use_mapping_candidate() -> None:
+        payload = input.use_mapping_candidate()
+        if not isinstance(payload, dict):
+            return
+        ui.update_text("map_canonical_name", value=str(payload.get("canonical_name") or ""))
+        ui.update_text("map_primary_isin", value=str(payload.get("primary_isin") or ""))
+        ui.update_text("map_isins", value=", ".join(payload.get("isins") or []))
+        ui.update_text("map_aliases", value=", ".join(payload.get("aliases") or []))
+        ui.update_text("map_note", value=str(payload.get("kind_label") or ""))
+
+    @output
+    @render.ui
+    def mapping_candidates_list() -> ui.Tag:
+        _ = state.imports_version.get()
+        candidates = find_mapping_candidates()
+        if not candidates:
+            return ui.div(
+                ui.h4("Erkannte Abweichungen", class_="mi-section-heading", style="margin-top: 18px;"),
+                ui.p(
+                    "Keine ungemappten Unternehmen mit wechselnden ISINs oder Namen gefunden.",
+                    style="color: #5A687C; font-size: 13px; margin: 0;",
+                ),
+            )
+
+        rows = []
+        for cand in candidates:
+            cand_payload = json.dumps(
+                {
+                    "canonical_name": cand["canonical_name"],
+                    "primary_isin": cand["primary_isin"],
+                    "isins": cand["isins"],
+                    "aliases": cand["aliases"],
+                    "kind_label": cand["kind_label"],
+                    "ts": 0,
+                }
+            )
+            badge_cls = "mi-badge" if cand["kind"] == "same_isin_diff_name" else "mi-change-pill"
+            rows.append(
+                ui.tags.tr(
+                    ui.tags.td(ui.span(str(cand["kind_label"]), class_=badge_cls)),
+                    ui.tags.td(", ".join(str(n) for n in cand["names"])),
+                    ui.tags.td(
+                        ", ".join(str(i) for i in cand["isins"]),
+                        style="font-family: monospace; font-size: 12px;",
+                    ),
+                    ui.tags.td(
+                        ui.tags.button(
+                            "Als Vorlage übernehmen",
+                            type="button",
+                            class_="btn btn-outline-primary btn-sm",
+                            onclick=(
+                                f"if(window.Shiny&&window.Shiny.setInputValue)"
+                                f"{{var p={cand_payload};p.ts=Date.now();window.Shiny.setInputValue('use_mapping_candidate',p,{{priority:'event'}});}}"
+                            ),
+                        ),
+                        style="text-align: right;",
+                    ),
+                )
+            )
+
+        return ui.div(
+            ui.h4(
+                f"Erkannte Abweichungen ({len(candidates)})",
+                class_="mi-section-heading",
+                style="margin-top: 18px;",
+            ),
+            ui.div(
+                ui.tags.table(
+                    ui.tags.thead(
+                        ui.tags.tr(
+                            ui.tags.th("Typ"),
+                            ui.tags.th("Gefundene Namen"),
+                            ui.tags.th("Gefundene ISINs"),
+                            ui.tags.th("", style="text-align: right;"),
+                        )
+                    ),
+                    ui.tags.tbody(*rows),
+                    class_="table table-sm table-hover mi-rating-table",
+                ),
+                class_="mi-rating-table-wrap",
+            ),
+        )
+
+    @output
+    @render.ui
+    def company_mappings_list() -> ui.Tag:
+        _ = state.imports_version.get()
+        entries = load_mappings()
+        if not entries:
+            return ui.p(
+                "Noch keine Unternehmens-/ISIN-Mappings hinterlegt.",
+                style="color: #5A687C; font-size: 13px; margin-top: 12px;",
+            )
+
+        rows = []
+        for entry in entries:
+            del_payload = json.dumps({"id": entry.id, "ts": 0})
+            rows.append(
+                ui.tags.tr(
+                    ui.tags.td(ui.strong(entry.canonical_name)),
+                    ui.tags.td(entry.primary_isin or "—", style="font-family: monospace; font-size: 12px;"),
+                    ui.tags.td(", ".join(entry.isins) or "—", style="font-family: monospace; font-size: 12px;"),
+                    ui.tags.td(", ".join(entry.aliases) or "—"),
+                    ui.tags.td(entry.note or "—"),
+                    ui.tags.td(
+                        ui.tags.button(
+                            "Löschen",
+                            type="button",
+                            class_="btn btn-outline-danger btn-sm",
+                            onclick=(
+                                f"if(window.Shiny&&window.Shiny.setInputValue)"
+                                f"{{var p={del_payload};p.ts=Date.now();window.Shiny.setInputValue('delete_company_mapping',p,{{priority:'event'}});}}"
+                            ),
+                        ),
+                        style="text-align: right;",
+                    ),
+                )
+            )
+
+        return ui.div(
+            ui.h4(f"Aktive Mappings ({len(entries)})", class_="mi-section-heading", style="margin-top: 16px;"),
+            ui.div(
+                ui.tags.table(
+                    ui.tags.thead(
+                        ui.tags.tr(
+                            ui.tags.th("Kanonischer Name"),
+                            ui.tags.th("Primäre ISIN"),
+                            ui.tags.th("Verknüpfte ISINs"),
+                            ui.tags.th("Namens-Aliase"),
+                            ui.tags.th("Notiz"),
+                            ui.tags.th("", style="text-align: right;"),
+                        )
+                    ),
+                    ui.tags.tbody(*rows),
+                    class_="table table-sm table-hover mi-rating-table",
+                ),
+                class_="mi-rating-table-wrap",
+            ),
         )

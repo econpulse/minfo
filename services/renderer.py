@@ -19,6 +19,7 @@ import typst
 from config import ASSETS_DIR, FONTS_DIR, LOGOS_DIR, TEMPLATES_DIR, TYPST_CACHE_DIR, WWW_DIR
 from schemas.morgeninfo import MorgeninfoDocument
 from services.chart_generator import build_isin_charts_for_companies
+from services.company_mapping import get_linked_isins
 from services.pdf_importer import resolve_isin_logo_asset
 from services.typography import bind_number_units
 
@@ -141,7 +142,11 @@ def _prepare_payload_json(
         if existing and (ASSETS_DIR / existing).exists():
             continue
         isin = comp.get("isin", "")
-        resolved = resolve_isin_logo_asset(isin, logos_dir=LOGOS_DIR)
+        resolved = None
+        for cand_isin in get_linked_isins(isin, comp.get("company_name", "")):
+            resolved = resolve_isin_logo_asset(cand_isin, logos_dir=LOGOS_DIR)
+            if resolved:
+                break
         comp["logo_asset"] = resolved if resolved else None
 
     chart_map = build_isin_charts_for_companies(
