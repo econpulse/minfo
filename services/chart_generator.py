@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Sequence
 
 from database.repository import parse_flexible_date, query_timeseries_data, subtract_months
+from services.company_mapping import get_linked_isins, load_mappings
 
 _FONT_STACK = "'Yoga Sans for LUKB', 'Yoga Sans for LUKB Light', Calibri, Arial, sans-serif"
 
@@ -214,27 +215,46 @@ def build_isin_charts_for_companies(
     charts_dir.mkdir(parents=True, exist_ok=True)
     period_label = f"{months}M-Kursverlauf"
     chart_assets: dict[str, str] = {}
+    mappings = load_mappings()
 
     # Gruppiere nach effektivem Artikel-Publikationsdatum (wichtig bei Autor-/Unternehmens-Filter)
-    by_pub_date: dict[date, list[str]] = {}
+    by_pub_date: dict[date, list[tuple[str, str]]] = {}
     for comp in companies:
         isin = str(comp.get("isin") or "").strip().upper()
+        cname = str(comp.get("company_name") or "").strip()
         if not isin:
             continue
         eff_pub = parse_flexible_date(comp.get("publication_date") or publication_date) or date.today()
         bucket = by_pub_date.setdefault(eff_pub, [])
-        if isin not in bucket:
-            bucket.append(isin)
+        if not any(b_isin == isin for b_isin, _ in bucket):
+            bucket.append((isin, cname))
 
-    for eff_pub, unique_isins in by_pub_date.items():
+    for eff_pub, entries in by_pub_date.items():
         end_dt = eff_pub - timedelta(days=1)
         start_dt = subtract_months(end_dt, months)
-        ts_map = query_timeseries_data(unique_isins, start_date=start_dt, end_date=end_dt)
+
+        linked_map: dict[str, list[str]] = {}
+        query_isins: list[str] = []
+        seen_q: set[str] = set()
+        for isin, cname in entries:
+            cands = get_linked_isins(isin, cname, mappings=mappings)
+            linked_map[isin] = cands
+            for c in cands:
+                if c not in seen_q:
+                    seen_q.add(c)
+                    query_isins.append(c)
+
+        ts_map = query_timeseries_data(query_isins, start_date=start_dt, end_date=end_dt)
         if not ts_map:
             continue
 
-        for isin in unique_isins:
-            entry = ts_map.get(isin)
+        for isin, _ in entries:
+            entry = None
+            for cand in linked_map.get(isin, [isin]):
+                cand_entry = ts_map.get(cand)
+                if cand_entry and cand_entry.get("points"):
+                    entry = cand_entry
+                    break
             if not entry or not entry.get("points"):
                 continue
             svg = render_compact_line_chart_svg(

@@ -179,3 +179,31 @@ def test_find_mapping_candidates_detects_both_inconsistencies(tmp_path: Path) ->
     )
     sync_index(imp_dir, force=True)
     assert find_mapping_candidates(base_dir=imp_dir) == []
+
+
+def test_chart_generator_resolves_old_isin_via_mapping(tmp_path: Path, monkeypatch) -> None:
+    from services import chart_generator
+    from services.company_mapping import CompanyMappingEntry
+
+    fake_mapping = [
+        CompanyMappingEntry(
+            id="m_swissre",
+            canonical_name="Swiss Re",
+            primary_isin="CH0126881561",
+            isins=["CH0126881561", "CH_OLD_SWISSRE"],
+        )
+    ]
+    monkeypatch.setattr(chart_generator, "load_mappings", lambda: fake_mapping)
+
+    charts_dir = tmp_path / "charts"
+    assets = chart_generator.build_isin_charts_for_companies(
+        [{"isin": "CH_OLD_SWISSRE", "company_name": "Swiss Re", "publication_date": "2026-12-04"}],
+        publication_date="2026-12-04",
+        months=12,
+        charts_dir=charts_dir,
+    )
+    assert "CH_OLD_SWISSRE" in assets
+    assert "CH_OLD_SWISSRE@2026-12-04" in assets
+    svg_file = charts_dir / Path(assets["CH_OLD_SWISSRE"]).name
+    assert svg_file.exists()
+    assert "<svg" in svg_file.read_text(encoding="utf-8")
