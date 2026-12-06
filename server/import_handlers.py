@@ -1143,11 +1143,13 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         # Linke Seite: kompakte Snapshot-Liste
         snap_rows = []
         for s in filtered_snaps:
-            change_cell = (
-                ui.span(f"{s['previous_rating']} → {s['current_rating']}", class_="mi-change-pill")
-                if s["changed"]
-                else ui.span("—", style="color: #94A3B8;")
-            )
+            if s["changed"]:
+                change_cell = ui.div(
+                    ui.span(f"{s['previous_rating']} → {s['current_rating']}", class_="mi-change-pill"),
+                    ui.div(s["last_change_date"], style="font-size: 11px; color: #64748B; margin-top: 2px;"),
+                )
+            else:
+                change_cell = ui.span("—", style="color: #94A3B8;")
             pick_payload = json.dumps({"key": s["company_key"], "ts": 0})
             row_cls = "is-clickable is-selected-row" if s["company_key"] == selected_comp else "is-clickable"
             snap_rows.append(
@@ -1159,13 +1161,15 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                     ui.tags.td(_rating_badge(s["current_rating"])),
                     ui.tags.td(change_cell),
                     ui.tags.td(
-                        ui.div(s["price"] or "—", style="font-weight: 500;"),
+                        ui.div(s["author"] or "—", style="font-weight: 500;"),
                         ui.div(f"{s['rating_date']} · {s['observations_count']}×", style="font-size: 11px; color: #64748B;"),
                         style="text-align: right;",
                     ),
                     class_=row_cls,
                     title="Klicken für Kurschart & Historie",
                     onclick=(
+                        f"var wrap=this.closest('.mi-rating-table-wrap');"
+                        f"if(wrap){{window._miRatingScrollTop=wrap.scrollTop;}}"
                         f"if(window.Shiny&&window.Shiny.setInputValue)"
                         f"{{var p={pick_payload};p.ts=Date.now();window.Shiny.setInputValue('rating_pick_company',p,{{priority:'event'}});}}"
                     ),
@@ -1183,8 +1187,8 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                         ui.tags.tr(
                             ui.tags.th("Titel"),
                             ui.tags.th("Rating"),
-                            ui.tags.th("Wechsel"),
-                            ui.tags.th("Kurs / Stand", style="text-align: right;"),
+                            ui.tags.th("Letzter Wechsel"),
+                            ui.tags.th("Analyst / Stand", style="text-align: right;"),
                         )
                     ),
                     ui.tags.tbody(*snap_rows),

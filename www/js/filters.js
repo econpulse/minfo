@@ -332,8 +332,26 @@
     true
   );
 
+  function restoreRatingTableScroll() {
+    const wrap = document.querySelector(".mi-rating-table-wrap");
+    if (!wrap || wrap.dataset.scrollRestored === "1") return;
+    wrap.dataset.scrollRestored = "1";
+    if (typeof window._miRatingScrollTop === "number" && window._miRatingScrollTop > 0) {
+      wrap.scrollTop = window._miRatingScrollTop;
+    }
+    const selRow = wrap.querySelector("tr.is-selected-row");
+    if (selRow) {
+      const wrapRect = wrap.getBoundingClientRect();
+      const rowRect = selRow.getBoundingClientRect();
+      if (rowRect.top < wrapRect.top || rowRect.bottom > wrapRect.bottom) {
+        selRow.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
+
   function initMorgeninfoFilters() {
     syncCalendarFromDom();
+    restoreRatingTableScroll();
     const inp = document.getElementById("filter_keyword");
     const clr = document.getElementById("filter_keyword_clear");
     const resetBtn = document.getElementById("filter_reset_btn");
