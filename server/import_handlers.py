@@ -20,6 +20,7 @@ from services.author_backfill import (
     assign_authors_in_imports,
     get_missing_authors_overview,
 )
+from services.backup import export_backup_zip, import_backup_zip
 from services.composer import (
     compose_document_filtered,
     list_available_authors,
@@ -537,6 +538,40 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             yield "{}"
             return
         yield doc.model_dump_json(indent=2)
+
+    @render.download(
+        filename=lambda: f"morgeninfo_backup_{date.today().isoformat()}.zip"
+    )
+    def download_backup_zip():
+        yield export_backup_zip()
+
+    @reactive.effect
+    @reactive.event(input.backup_zip_upload)
+    async def _on_backup_zip_upload() -> None:
+        files = input.backup_zip_upload()
+        if not files:
+            return
+        file_info = files[0]
+        datapath = file_info.get("datapath")
+        if not datapath:
+            return
+        mode = "replace" if str(input.backup_import_mode() or "merge") == "replace" else "merge"
+        try:
+            zip_bytes = Path(datapath).read_bytes()
+            stats = await asyncio.to_thread(import_backup_zip, zip_bytes, mode=mode)
+            if mode == "replace":
+                state.current_doc.set(None)
+                state.active_filter_value.set("")
+            state.imports_version.set(state.imports_version.get() + 1)
+            ui.notification_show(
+                f"Backup wiederhergestellt ({mode}): "
+                f"{stats['imports']} Ausgaben, {stats['macro_charts']} Charts, {stats['logos']} Logos.",
+                type="message",
+                duration=6,
+            )
+        except Exception as exc:
+            logger.exception("Backup-Import fehlgeschlagen")
+            ui.notification_show(f"Fehler beim Backup-Import: {exc}", type="error", duration=7)
 
     @output
     @render.ui
