@@ -70,6 +70,10 @@ def dashboard_ui() -> ui.Tag:
                     "JSON-Output",
                     ui.output_ui("raw_json_view"),
                 ),
+                ui.nav_panel(
+                    "Fehlende Autoren",
+                    ui.output_ui("missing_authors_view"),
+                ),
                 id="main_tabs",
             ),
             class_="mi-panel",

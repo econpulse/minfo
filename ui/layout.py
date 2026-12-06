@@ -2,18 +2,30 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from shiny import ui
 
+from config import WWW_DIR
 from ui.dashboard import dashboard_ui
 from ui.upload_zone import upload_sidebar_ui
+
+
+def _asset_url(rel_path: str) -> str:
+    p = Path(WWW_DIR) / rel_path
+    try:
+        ver = int(p.stat().st_mtime)
+    except OSError:
+        ver = 1
+    return f"{rel_path}?v={ver}"
 
 
 def app_ui_factory() -> ui.Tag:
     return ui.page_fluid(
         ui.tags.head(
             ui.tags.title("LUKB-Morgeninfo — PDF-Importer & Dashboard"),
-            ui.tags.link(rel="stylesheet", href="css/app.css"),
-            ui.tags.script(src="js/dropzone.js"),
+            ui.tags.link(rel="stylesheet", href=_asset_url("css/app.css")),
+            ui.tags.script(src=_asset_url("js/dropzone.js")),
+            ui.tags.script(src=_asset_url("js/filters.js")),
         ),
         ui.tags.header(
             ui.div(

@@ -6,6 +6,7 @@ Millisekunden-Abfragen bei Hunderten Ausgaben.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -18,19 +19,25 @@ from schemas.morgeninfo import (
     MorgeninfoDocument,
 )
 from services.search_index import (
+    count_blocks_filtered,
     query_authors,
-    query_blocks_by_author,
-    query_blocks_by_company,
-    query_blocks_by_keyword,
     query_blocks_filtered,
     query_companies,
+    query_dates,
 )
 from services.storage import list_imports, load_import
 
 
-def _safe_slug(val: str) -> str:
+def _safe_slug(val: str, max_len: int = 64) -> str:
     slug = "".join(c if c.isalnum() else "_" for c in (val or "").strip().lower()).strip("_")
-    return slug or "filter"
+    while "__" in slug:
+        slug = slug.replace("__", "_")
+    if not slug:
+        return "filter"
+    if len(slug) > max_len:
+        digest = hashlib.sha1((val or "").encode("utf-8")).hexdigest()[:8]
+        return f"{slug[: max_len - 9].rstrip('_')}_{digest}"
+    return slug
 
 
 def _cutoff_iso(days: int, ref_date: date | None) -> str | None:
@@ -62,17 +69,33 @@ def load_imports_in_window(
     return docs
 
 
+def list_available_dates(
+    days: int = 30,
+    *,
+    ref_date: date | None = None,
+    base_dir: Path | None = None,
+) -> list[str]:
+    """Listet alle im Zeitraum vorhandenen Publikationsdaten absteigend über SQLite."""
+    return query_dates(_cutoff_iso(days, ref_date), base_dir=base_dir)
+
+
 def list_available_authors(
     days: int = 30,
     *,
     sort_by: str = "alpha_asc",
+    publication_date: str | None = None,
+    company_key: str | None = None,
+    keyword: str = "",
     ref_date: date | None = None,
     base_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Listet alle im Zeitraum gefundenen Autoren inkl. Beitragsanzahl über SQLite."""
+    """Listet alle im Zeitraum/Kontext gefundenen Autoren inkl. Beitragsanzahl über SQLite."""
     return query_authors(
         _cutoff_iso(days, ref_date),
         sort_by=sort_by,
+        publication_date=publication_date,
+        company_key=company_key,
+        keyword_query=keyword,
         base_dir=base_dir,
     )
 
@@ -81,13 +104,19 @@ def list_available_companies(
     days: int = 30,
     *,
     sort_by: str = "alpha_asc",
+    publication_date: str | None = None,
+    author: str | None = None,
+    keyword: str = "",
     ref_date: date | None = None,
     base_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Listet alle im Zeitraum gefundenen Unternehmen/Instrumente inkl. ISIN & Anzahl über SQLite."""
+    """Listet alle im Zeitraum/Kontext gefundenen Unternehmen/Instrumente inkl. ISIN & Anzahl über SQLite."""
     return query_companies(
         _cutoff_iso(days, ref_date),
         sort_by=sort_by,
+        publication_date=publication_date,
+        author=author,
+        keyword_query=keyword,
         base_dir=base_dir,
     )
 
@@ -101,6 +130,7 @@ def _hydrate_blocks(
 
     for r in rows:
         pub_dt = str(r.get("publication_date") or "")
+        src_doc_id = str(r.get("doc_id") or "")
         if pub_dt:
             dates_seen.append(pub_dt)
         if r.get("kind") == "company":
@@ -108,12 +138,14 @@ def _hydrate_blocks(
             c.order = len(companies) + 1
             c.id = f"comp_{c.order:02d}"
             c.publication_date = pub_dt
+            c.source_doc_id = src_doc_id
             companies.append(c)
         else:
             m = MacroNewsBlock.model_validate_json(r["block_json"])
             m.order = len(macros) + 1
             m.id = f"macro_{m.order:02d}"
             m.publication_date = pub_dt
+            m.source_doc_id = src_doc_id
             macros.append(m)
 
     return companies, macros, dates_seen
@@ -130,30 +162,11 @@ def compose_document_by_author(
     clean_author = (author or "").strip()
     if not clean_author:
         return None
-
-    rows = query_blocks_by_author(clean_author, _cutoff_iso(days, ref_date), base_dir=base_dir)
-    if not rows:
-        return None
-
-    companies, macros, dates_seen = _hydrate_blocks(rows)
-    display_author = (
-        (companies[0].author if companies else "")
-        or (macros[0].author if macros else "")
-        or clean_author
-    )
-    pub_date = max(dates_seen) if dates_seen else (ref_date or date.today()).isoformat()
-    return MorgeninfoDocument(
-        id=f"autor_{_safe_slug(display_author)}_{days}d",
-        source=ImportSourceMetadata(
-            filename=f"Filter: Autor {display_author} (letzte {days} Tage)",
-            sha256="composed",
-            page_count=1,
-            publication_date=pub_date,
-            pdf_created_at="",
-            imported_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        ),
-        part2_companies=companies,
-        part3_macro_news=macros,
+    return compose_document_filtered(
+        author=clean_author,
+        days=days,
+        ref_date=ref_date,
+        base_dir=base_dir,
     )
 
 
@@ -168,30 +181,11 @@ def compose_document_by_company(
     clean_key = (company_key or "").strip()
     if not clean_key:
         return None
-
-    rows = query_blocks_by_company(clean_key, _cutoff_iso(days, ref_date), base_dir=base_dir)
-    if not rows:
-        return None
-
-    companies, _, dates_seen = _hydrate_blocks(rows)
-    display_name = (
-        (companies[0].company_name or companies[0].isin)
-        if companies
-        else clean_key
-    )
-    pub_date = max(dates_seen) if dates_seen else (ref_date or date.today()).isoformat()
-    return MorgeninfoDocument(
-        id=f"unternehmen_{_safe_slug(display_name)}_{days}d",
-        source=ImportSourceMetadata(
-            filename=f"Filter: {display_name} (letzte {days} Tage)",
-            sha256="composed",
-            page_count=1,
-            publication_date=pub_date,
-            pdf_created_at="",
-            imported_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        ),
-        part2_companies=companies,
-        part3_macro_news=[],
+    return compose_document_filtered(
+        company_key=clean_key,
+        days=days,
+        ref_date=ref_date,
+        base_dir=base_dir,
     )
 
 
@@ -203,29 +197,37 @@ def compose_document_by_keyword(
     base_dir: Path | None = None,
 ) -> MorgeninfoDocument | None:
     """Durchsucht den SQLite-FTS5-Index nach einem Schlagwort und setzt Treffer als MorgeninfoDocument zusammen."""
-    terms = [t.strip().lower() for t in (keyword or "").split() if t.strip()]
-    if not terms:
+    if not (keyword or "").strip():
         return None
+    return compose_document_filtered(
+        keyword=keyword,
+        days=days,
+        ref_date=ref_date,
+        base_dir=base_dir,
+    )
 
-    rows = query_blocks_by_keyword(terms, _cutoff_iso(days, ref_date), base_dir=base_dir)
-    if not rows:
-        return None
 
-    companies, macros, dates_seen = _hydrate_blocks(rows)
-    clean_kw = " ".join((keyword or "").split())
-    pub_date = max(dates_seen) if dates_seen else (ref_date or date.today()).isoformat()
-    return MorgeninfoDocument(
-        id=f"schlagwort_{_safe_slug(clean_kw)}_{days}d",
-        source=ImportSourceMetadata(
-            filename=f"Schlagwort: «{clean_kw}» (letzte {days} Tage)",
-            sha256="composed",
-            page_count=1,
-            publication_date=pub_date,
-            pdf_created_at="",
-            imported_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        ),
-        part2_companies=companies,
-        part3_macro_news=macros,
+def count_filtered_blocks(
+    *,
+    publication_date: str | None = None,
+    author: str | None = None,
+    company_key: str | None = None,
+    keyword: str = "",
+    days: int = 0,
+    ref_date: date | None = None,
+    base_dir: Path | None = None,
+) -> int:
+    """Zählt die Gesamttreffer für die aktive Filter-Kombination."""
+    pub = (publication_date or "").strip()
+    auth = (author or "").strip()
+    comp = (company_key or "").strip()
+    return count_blocks_filtered(
+        publication_date=pub if pub and pub != "__all__" else None,
+        author=auth if auth and auth != "__all__" else None,
+        company_key=comp if comp and comp != "__all__" else None,
+        keyword_query=(keyword or "").strip(),
+        cutoff_iso=_cutoff_iso(days, ref_date),
+        base_dir=base_dir,
     )
 
 
@@ -236,6 +238,8 @@ def compose_document_filtered(
     company_key: str | None = None,
     keyword: str = "",
     days: int = 0,
+    limit: int | None = None,
+    sort_by: str = "date_desc",
     ref_date: date | None = None,
     base_dir: Path | None = None,
 ) -> MorgeninfoDocument | None:
@@ -243,14 +247,16 @@ def compose_document_filtered(
     pub = (publication_date or "").strip()
     auth = (author or "").strip()
     comp = (company_key or "").strip()
-    terms = [t.strip().lower() for t in (keyword or "").split() if t.strip()]
+    clean_kw = " ".join((keyword or "").split())
 
     rows = query_blocks_filtered(
         publication_date=pub if pub and pub != "__all__" else None,
         author=auth if auth and auth != "__all__" else None,
         company_key=comp if comp and comp != "__all__" else None,
-        terms=terms,
+        keyword_query=clean_kw,
         cutoff_iso=_cutoff_iso(days, ref_date),
+        limit=limit,
+        sort_by=sort_by,
         base_dir=base_dir,
     )
     if not rows:
@@ -267,8 +273,8 @@ def compose_document_filtered(
     if comp and comp != "__all__":
         disp_comp = (companies[0].company_name or companies[0].isin) if companies else comp
         parts.append(f"Unternehmen {disp_comp}")
-    if terms:
-        parts.append(f"Keyword «{' '.join((keyword or '').split())}»")
+    if clean_kw:
+        parts.append(f"Keyword «{clean_kw}»")
 
     label = " · ".join(parts) if parts else "Filter"
     pub_date = max(dates_seen) if dates_seen else (ref_date or date.today()).isoformat()

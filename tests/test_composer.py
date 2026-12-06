@@ -13,8 +13,10 @@ from services.composer import (
     compose_document_by_company,
     compose_document_by_keyword,
     compose_document_filtered,
+    count_filtered_blocks,
     list_available_authors,
     list_available_companies,
+    list_available_dates,
 )
 from services.renderer import compile_morgeninfo_pdf, compile_morgeninfo_svg, list_available_templates
 from services.storage import save_import
@@ -174,3 +176,65 @@ def test_composer_author_and_company_timeframes(tmp_path: Path) -> None:
         svgs_hl = compile_morgeninfo_svg(filtered, template_id=tpl["id"], highlight_keyword="Positiv")
         assert svgs_plain and "#fde047" not in "".join(svgs_plain).lower()
         assert svgs_hl and "#fde047" in "".join(svgs_hl).lower()
+
+
+def test_faceted_filters_boolean_search_and_limits(tmp_path: Path) -> None:
+    ref = date(2026, 12, 5)
+    save_import(
+        _make_doc(
+            "d1",
+            ref - timedelta(days=2),
+            [("Swiss Re", "CH0126881561", "Daniel Bosshard"), ("BP PLC", "GB0007980591", "Marco Estermann")],
+        ),
+        base_dir=tmp_path,
+    )
+    save_import(
+        _make_doc(
+            "d2",
+            ref - timedelta(days=45),
+            [("Renault", "FR0000131906", "Daniel Bosshard")],
+        ),
+        base_dir=tmp_path,
+    )
+
+    # list_available_dates respects days window
+    assert list_available_dates(days=30, ref_date=ref, base_dir=tmp_path) == [(ref - timedelta(days=2)).isoformat()]
+    assert len(list_available_dates(days=90, ref_date=ref, base_dir=tmp_path)) == 2
+
+    # Faceted authors/companies
+    authors_for_bp = list_available_authors(days=90, company_key="GB0007980591", ref_date=ref, base_dir=tmp_path)
+    assert [a["author"] for a in authors_for_bp] == ["Marco Estermann"]
+    comps_for_marco = list_available_companies(days=90, author="Marco Estermann", ref_date=ref, base_dir=tmp_path)
+    assert [c["isin"] for c in comps_for_marco] == ["GB0007980591"]
+
+    # OR, exact phrase, and -exclusion
+    or_doc = compose_document_filtered(keyword="Swiss OR Renault", days=90, ref_date=ref, base_dir=tmp_path)
+    assert or_doc is not None
+    assert {c.company_name for c in or_doc.part2_companies} == {"Swiss Re", "Renault"}
+
+    excl_doc = compose_document_filtered(keyword="Kommentar -Renault", days=90, ref_date=ref, base_dir=tmp_path)
+    assert excl_doc is not None
+    assert {c.company_name for c in excl_doc.part2_companies} == {"Swiss Re", "BP PLC"}
+
+    phrase_doc = compose_document_filtered(keyword='"Kommentar zu BP"', days=90, ref_date=ref, base_dir=tmp_path)
+    assert phrase_doc is not None
+    assert [c.company_name for c in phrase_doc.part2_companies] == ["BP PLC"]
+    assert phrase_doc.part2_companies[0].source_doc_id == "d1"
+
+    # count, limit, relevance sort, and safe slug length
+    assert count_filtered_blocks(keyword="Kommentar", days=90, ref_date=ref, base_dir=tmp_path) == 3
+    limited = compose_document_filtered(
+        keyword="Kommentar",
+        days=90,
+        limit=2,
+        sort_by="relevance",
+        ref_date=ref,
+        base_dir=tmp_path,
+    )
+    assert limited is not None
+    assert len(limited.part2_companies) == 2
+
+    long_kw = " ".join(["keyword"] * 20)
+    long_doc = compose_document_filtered(keyword=f"Kommentar OR {long_kw}", days=90, ref_date=ref, base_dir=tmp_path)
+    assert long_doc is not None
+    assert len(long_doc.id) <= 72

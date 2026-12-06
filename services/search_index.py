@@ -316,25 +316,187 @@ def _order_sql(label_col: str, sort_by: str) -> str:
     return f"LOWER({label_col}) ASC"
 
 
+_KW_TOKEN_RE = re.compile(r'-?"[^"]+"|[^\s]+')
+
+
+def _parse_keyword_groups(
+    keyword_query: str | None = None,
+    terms: list[str] | None = None,
+) -> list[list[tuple[bool, str]]]:
+    """
+    Zerlegt eine Suchanfrage in OR-Gruppen aus (is_negated, term_lower)-Paaren.
+    Unterstützt:
+    - Leerzeichen als implizites AND: `SNB Zins`
+    - `OR` als Oder-Verknüpfung: `SNB OR EZB`
+    - Anführungszeichen für exakte Phrasen: `"Zinssenkung SNB"`
+    - Vorangestelltes `-` zum Ausschliessen: `-Immobilien`
+    """
+    if terms is not None and not keyword_query:
+        clean = [t.strip().lower() for t in terms if t and t.strip()]
+        return [[(False, t) for t in clean]] if clean else []
+
+    raw = (keyword_query or "").strip()
+    if not raw:
+        return []
+
+    tokens = _KW_TOKEN_RE.findall(raw)
+    groups: list[list[tuple[bool, str]]] = [[]]
+    for tok in tokens:
+        if tok == "OR" or tok == "||":
+            if groups[-1]:
+                groups.append([])
+            continue
+        neg = tok.startswith("-") and len(tok) > 1
+        clean_tok = tok[1:] if neg else tok
+        if len(clean_tok) >= 2 and clean_tok.startswith('"') and clean_tok.endswith('"'):
+            clean_tok = clean_tok[1:-1]
+        clean_tok = clean_tok.strip().lower()
+        if clean_tok:
+            groups[-1].append((neg, clean_tok))
+
+    return [g for g in groups if g]
+
+
+def _build_filtered_where(
+    *,
+    publication_date: str | None = None,
+    author: str | None = None,
+    company_key: str | None = None,
+    terms: list[str] | None = None,
+    keyword_query: str | None = None,
+    cutoff_iso: str | None = None,
+) -> tuple[list[str], list[Any], str | None]:
+    """Baut die gemeinsame WHERE-Klausel für Block-Abfragen, Zählungen und Facetten."""
+    params: list[Any] = []
+    where_clauses: list[str] = []
+    fts_expr_for_rank: str | None = None
+
+    pub = (publication_date or "").strip()
+    if pub and pub != "__all__":
+        where_clauses.append("b.publication_date = ?")
+        params.append(pub)
+
+    auth = (author or "").strip()
+    if auth == "__none__":
+        where_clauses.append("b.author_lower = ''")
+    elif auth and auth != "__all__":
+        where_clauses.append("b.author_lower = ?")
+        params.append(auth.lower())
+
+    comp = (company_key or "").strip()
+    if comp and comp != "__all__":
+        comp_low = comp.lower()
+        where_clauses.append(
+            "b.kind = 'company' AND (LOWER(b.company_key) = ? OR LOWER(b.company_name) = ? OR LOWER(b.isin) = ?)"
+        )
+        params.extend([comp_low, comp_low, comp_low])
+
+    groups = _parse_keyword_groups(keyword_query=keyword_query, terms=terms)
+    if groups:
+        group_sqls: list[str] = []
+        group_params: list[Any] = []
+        all_positive_fts: list[str] = []
+
+        for grp in groups:
+            sub_clauses: list[str] = []
+            pos_fts_tokens: list[str] = []
+            for neg, term in grp:
+                if neg:
+                    sub_clauses.append("INSTR(b.searchable_lower, ?) = 0")
+                    group_params.append(term)
+                else:
+                    toks = _FTS_TOKEN_RE.findall(term)
+                    pos_fts_tokens.extend(toks)
+                    sub_clauses.append("INSTR(b.searchable_lower, ?) > 0")
+                    group_params.append(term)
+
+            if pos_fts_tokens and len(groups) == 1:
+                fts_expr = " AND ".join(f'"{tok}"*' for tok in pos_fts_tokens)
+                sub_clauses.insert(
+                    0,
+                    "b.block_uid IN (SELECT block_uid FROM blocks_fts WHERE blocks_fts MATCH ?)",
+                )
+                group_params.insert(0, fts_expr)
+                fts_expr_for_rank = fts_expr
+            elif pos_fts_tokens:
+                all_positive_fts.append(" AND ".join(f'"{tok}"*' for tok in pos_fts_tokens))
+
+            if sub_clauses:
+                group_sqls.append("(" + " AND ".join(sub_clauses) + ")")
+
+        if group_sqls:
+            if len(group_sqls) > 1 and len(all_positive_fts) == len(group_sqls):
+                combined_fts = " OR ".join(f"({expr})" for expr in all_positive_fts)
+                where_clauses.append(
+                    "b.block_uid IN (SELECT block_uid FROM blocks_fts WHERE blocks_fts MATCH ?)"
+                )
+                params.append(combined_fts)
+                fts_expr_for_rank = combined_fts
+            where_clauses.append("(" + " OR ".join(group_sqls) + ")")
+            params.extend(group_params)
+
+    if cutoff_iso and where_clauses:
+        where_clauses.append("b.publication_date >= ?")
+        params.append(cutoff_iso)
+
+    return where_clauses, params, fts_expr_for_rank
+
+
+def query_dates(
+    cutoff_iso: str | None = None,
+    *,
+    base_dir: Path | None = None,
+) -> list[str]:
+    """Listet alle verfügbaren Publikationsdaten (optional im Zeitraum) absteigend."""
+    db_path = sync_index(base_dir)
+    where = "WHERE publication_date != ''"
+    params: list[Any] = []
+    if cutoff_iso:
+        where += " AND publication_date >= ?"
+        params.append(cutoff_iso)
+
+    sql = f"""
+        SELECT DISTINCT publication_date
+        FROM docs_meta
+        {where}
+        ORDER BY publication_date DESC
+    """
+    with _DB_LOCK:
+        conn = _connect(db_path)
+        try:
+            rows = conn.execute(sql, params).fetchall()
+            return [str(r["publication_date"]) for r in rows]
+        finally:
+            conn.close()
+
+
 def query_authors(
     cutoff_iso: str | None = None,
     *,
     sort_by: str = "alpha_asc",
+    publication_date: str | None = None,
+    company_key: str | None = None,
+    keyword_query: str | None = None,
     base_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
     db_path = sync_index(base_dir)
-    where = "WHERE author != ''"
-    params: list[Any] = []
-    if cutoff_iso:
-        where += " AND (publication_date = '' OR publication_date >= ?)"
+    where_clauses, params, _ = _build_filtered_where(
+        publication_date=publication_date,
+        company_key=company_key,
+        keyword_query=keyword_query,
+        cutoff_iso=cutoff_iso,
+    )
+    where_clauses.insert(0, "b.author != ''")
+    if cutoff_iso and len(where_clauses) == 1:
+        where_clauses.append("b.publication_date >= ?")
         params.append(cutoff_iso)
 
-    order = _order_sql("MIN(author)", sort_by)
+    order = _order_sql("MIN(b.author)", sort_by)
     sql = f"""
-        SELECT MIN(author) AS author, COUNT(*) AS cnt
-        FROM blocks_meta
-        {where}
-        GROUP BY author_lower
+        SELECT MIN(b.author) AS author, COUNT(*) AS cnt
+        FROM blocks_meta b
+        WHERE {' AND '.join(where_clauses)}
+        GROUP BY b.author_lower
         ORDER BY {order}
     """
     with _DB_LOCK:
@@ -350,21 +512,29 @@ def query_companies(
     cutoff_iso: str | None = None,
     *,
     sort_by: str = "alpha_asc",
+    publication_date: str | None = None,
+    author: str | None = None,
+    keyword_query: str | None = None,
     base_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
     db_path = sync_index(base_dir)
-    where = "WHERE kind = 'company' AND company_key != ''"
-    params: list[Any] = []
-    if cutoff_iso:
-        where += " AND (publication_date = '' OR publication_date >= ?)"
+    where_clauses, params, _ = _build_filtered_where(
+        publication_date=publication_date,
+        author=author,
+        keyword_query=keyword_query,
+        cutoff_iso=cutoff_iso,
+    )
+    where_clauses.insert(0, "b.kind = 'company' AND b.company_key != ''")
+    if cutoff_iso and len(where_clauses) == 1:
+        where_clauses.append("b.publication_date >= ?")
         params.append(cutoff_iso)
 
-    order = _order_sql("MIN(company_name)", sort_by)
+    order = _order_sql("MIN(b.company_name)", sort_by)
     sql = f"""
-        SELECT company_key, MIN(company_name) AS company_name, MAX(isin) AS isin, COUNT(*) AS cnt
-        FROM blocks_meta
-        {where}
-        GROUP BY company_key
+        SELECT b.company_key, MIN(b.company_name) AS company_name, MAX(b.isin) AS isin, COUNT(*) AS cnt
+        FROM blocks_meta b
+        WHERE {' AND '.join(where_clauses)}
+        GROUP BY b.company_key
         ORDER BY {order}
     """
     with _DB_LOCK:
@@ -389,26 +559,11 @@ def query_blocks_by_author(
     cutoff_iso: str | None = None,
     *,
     base_dir: Path | None = None,
-) -> list[sqlite3.Row] | list[dict[str, Any]]:
-    db_path = sync_index(base_dir)
-    where = "WHERE author_lower = ?"
-    params: list[Any] = [(author or "").strip().lower()]
-    if cutoff_iso:
-        where += " AND (publication_date = '' OR publication_date >= ?)"
-        params.append(cutoff_iso)
-
-    sql = f"""
-        SELECT kind, publication_date, block_json
-        FROM blocks_meta
-        {where}
-        ORDER BY publication_date DESC, doc_id DESC, block_order ASC
-    """
-    with _DB_LOCK:
-        conn = _connect(db_path)
-        try:
-            return [dict(r) for r in conn.execute(sql, params).fetchall()]
-        finally:
-            conn.close()
+) -> list[dict[str, Any]]:
+    clean = (author or "").strip()
+    if not clean:
+        return []
+    return query_blocks_filtered(author=clean, cutoff_iso=cutoff_iso, base_dir=base_dir)
 
 
 def query_blocks_by_company(
@@ -417,26 +572,10 @@ def query_blocks_by_company(
     *,
     base_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    db_path = sync_index(base_dir)
-    target = (company_key or "").strip().lower()
-    where = "WHERE kind = 'company' AND (LOWER(company_key) = ? OR LOWER(company_name) = ? OR LOWER(isin) = ?)"
-    params: list[Any] = [target, target, target]
-    if cutoff_iso:
-        where += " AND (publication_date = '' OR publication_date >= ?)"
-        params.append(cutoff_iso)
-
-    sql = f"""
-        SELECT kind, publication_date, block_json
-        FROM blocks_meta
-        {where}
-        ORDER BY publication_date DESC, doc_id DESC, block_order ASC
-    """
-    with _DB_LOCK:
-        conn = _connect(db_path)
-        try:
-            return [dict(r) for r in conn.execute(sql, params).fetchall()]
-        finally:
-            conn.close()
+    clean = (company_key or "").strip()
+    if not clean:
+        return []
+    return query_blocks_filtered(company_key=clean, cutoff_iso=cutoff_iso, base_dir=base_dir)
 
 
 def query_blocks_by_keyword(
@@ -445,42 +584,39 @@ def query_blocks_by_keyword(
     *,
     base_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    db_path = sync_index(base_dir)
-    clean_terms = [t.strip().lower() for t in terms if t and t.strip()]
-    if not clean_terms:
+    if not [t for t in terms if t and t.strip()]:
         return []
+    return query_blocks_filtered(terms=terms, cutoff_iso=cutoff_iso, base_dir=base_dir)
 
-    fts_tokens: list[str] = []
-    for t in clean_terms:
-        toks = _FTS_TOKEN_RE.findall(t)
-        fts_tokens.extend(toks)
 
-    params: list[Any] = []
-    where_clauses: list[str] = []
-
-    if fts_tokens:
-        fts_expr = " AND ".join(f'"{tok}"*' for tok in fts_tokens)
-        where_clauses.append("b.block_uid IN (SELECT block_uid FROM blocks_fts WHERE blocks_fts MATCH ?)")
-        params.append(fts_expr)
-
-    for t in clean_terms:
-        where_clauses.append("INSTR(b.searchable_lower, ?) > 0")
-        params.append(t)
-
-    if cutoff_iso:
-        where_clauses.append("(b.publication_date = '' OR b.publication_date >= ?)")
-        params.append(cutoff_iso)
-
-    sql = f"""
-        SELECT b.kind, b.publication_date, b.block_json
-        FROM blocks_meta b
-        WHERE {' AND '.join(where_clauses)}
-        ORDER BY b.publication_date DESC, b.doc_id DESC, b.block_order ASC
-    """
+def count_blocks_filtered(
+    *,
+    publication_date: str | None = None,
+    author: str | None = None,
+    company_key: str | None = None,
+    terms: list[str] | None = None,
+    keyword_query: str | None = None,
+    cutoff_iso: str | None = None,
+    base_dir: Path | None = None,
+) -> int:
+    """Zählt die Treffer für eine kombinierte Filter-Abfrage ohne JSON-Deserialisierung."""
+    db_path = sync_index(base_dir)
+    where_clauses, params, _ = _build_filtered_where(
+        publication_date=publication_date,
+        author=author,
+        company_key=company_key,
+        terms=terms,
+        keyword_query=keyword_query,
+        cutoff_iso=cutoff_iso,
+    )
+    if not where_clauses:
+        return 0
+    sql = f"SELECT COUNT(*) AS cnt FROM blocks_meta b WHERE {' AND '.join(where_clauses)}"
     with _DB_LOCK:
         conn = _connect(db_path)
         try:
-            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+            row = conn.execute(sql, params).fetchone()
+            return int(row["cnt"]) if row else 0
         finally:
             conn.close()
 
@@ -491,63 +627,114 @@ def query_blocks_filtered(
     author: str | None = None,
     company_key: str | None = None,
     terms: list[str] | None = None,
+    keyword_query: str | None = None,
     cutoff_iso: str | None = None,
+    limit: int | None = None,
+    sort_by: str = "date_desc",
     base_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Kombinierte Filter-Abfrage über Datum, Autor, Unternehmen und Schlagwörter."""
     db_path = sync_index(base_dir)
-    params: list[Any] = []
-    where_clauses: list[str] = []
-
-    pub = (publication_date or "").strip()
-    if pub and pub != "__all__":
-        where_clauses.append("b.publication_date = ?")
-        params.append(pub)
-
-    auth = (author or "").strip()
-    if auth == "__none__":
-        where_clauses.append("b.author_lower = ''")
-    elif auth and auth != "__all__":
-        where_clauses.append("b.author_lower = ?")
-        params.append(auth.lower())
-
-    comp = (company_key or "").strip()
-    if comp and comp != "__all__":
-        comp_low = comp.lower()
-        where_clauses.append(
-            "b.kind = 'company' AND (LOWER(b.company_key) = ? OR LOWER(b.company_name) = ? OR LOWER(b.isin) = ?)"
-        )
-        params.extend([comp_low, comp_low, comp_low])
-
-    clean_terms = [t.strip().lower() for t in (terms or []) if t and t.strip()]
-    if clean_terms:
-        fts_tokens: list[str] = []
-        for t in clean_terms:
-            fts_tokens.extend(_FTS_TOKEN_RE.findall(t))
-        if fts_tokens:
-            fts_expr = " AND ".join(f'"{tok}"*' for tok in fts_tokens)
-            where_clauses.append("b.block_uid IN (SELECT block_uid FROM blocks_fts WHERE blocks_fts MATCH ?)")
-            params.append(fts_expr)
-        for t in clean_terms:
-            where_clauses.append("INSTR(b.searchable_lower, ?) > 0")
-            params.append(t)
-
+    where_clauses, params, fts_expr = _build_filtered_where(
+        publication_date=publication_date,
+        author=author,
+        company_key=company_key,
+        terms=terms,
+        keyword_query=keyword_query,
+        cutoff_iso=cutoff_iso,
+    )
     if not where_clauses:
         return []
 
-    if cutoff_iso:
-        where_clauses.append("(b.publication_date = '' OR b.publication_date >= ?)")
-        params.append(cutoff_iso)
+    limit_sql = ""
+    if limit is not None and limit > 0:
+        limit_sql = " LIMIT ?"
 
-    sql = f"""
-        SELECT b.kind, b.publication_date, b.block_json
-        FROM blocks_meta b
-        WHERE {' AND '.join(where_clauses)}
-        ORDER BY b.publication_date DESC, b.doc_id DESC, b.block_order ASC
+    if sort_by == "relevance" and fts_expr:
+        sql = f"""
+            SELECT b.doc_id, b.kind, b.publication_date, b.block_json
+            FROM blocks_meta b
+            JOIN blocks_fts f ON f.block_uid = b.block_uid
+            WHERE f.blocks_fts MATCH ? AND {' AND '.join(where_clauses)}
+            ORDER BY bm25(blocks_fts), b.publication_date DESC, b.doc_id DESC, b.block_order ASC{limit_sql}
+        """
+        exec_params: list[Any] = [fts_expr, *params]
+    else:
+        sql = f"""
+            SELECT b.doc_id, b.kind, b.publication_date, b.block_json
+            FROM blocks_meta b
+            WHERE {' AND '.join(where_clauses)}
+            ORDER BY b.publication_date DESC, b.doc_id DESC, b.block_order ASC{limit_sql}
+        """
+        exec_params = list(params)
+
+    if limit_sql:
+        exec_params.append(int(limit))
+
+    with _DB_LOCK:
+        conn = _connect(db_path)
+        try:
+            return [dict(r) for r in conn.execute(sql, exec_params).fetchall()]
+        finally:
+            conn.close()
+
+
+def query_missing_author_blocks(base_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Listet alle Artikelblöcke (Unternehmen & Makro) ohne gesetzten Autor."""
+    db_path = sync_index(base_dir)
+    sql = """
+        SELECT block_uid, doc_id, kind, block_order, publication_date,
+               company_key, company_name, isin, headline
+        FROM blocks_meta
+        WHERE author_lower = ''
+        ORDER BY publication_date DESC, doc_id DESC, block_order ASC
     """
     with _DB_LOCK:
         conn = _connect(db_path)
         try:
-            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+            return [dict(r) for r in conn.execute(sql).fetchall()]
+        finally:
+            conn.close()
+
+
+def query_top_author_by_company(base_dir: Path | None = None) -> dict[str, str]:
+    """Ermittelt pro Unternehmen (company_key) den häufigsten Autor."""
+    db_path = sync_index(base_dir)
+    sql = """
+        SELECT company_key, MIN(author) AS author, COUNT(*) AS cnt
+        FROM blocks_meta
+        WHERE kind = 'company' AND company_key != '' AND author != ''
+        GROUP BY company_key, author_lower
+        ORDER BY company_key ASC, cnt DESC, LOWER(MIN(author)) ASC
+    """
+    out: dict[str, str] = {}
+    with _DB_LOCK:
+        conn = _connect(db_path)
+        try:
+            for r in conn.execute(sql).fetchall():
+                key = str(r["company_key"])
+                if key not in out:
+                    out[key] = str(r["author"])
+            return out
+        finally:
+            conn.close()
+
+
+def query_top_macro_author(base_dir: Path | None = None) -> str:
+    """Ermittelt den häufigsten Autor im Bereich Fokus & Makro."""
+    db_path = sync_index(base_dir)
+    sql = """
+        SELECT MIN(author) AS author, COUNT(*) AS cnt
+        FROM blocks_meta
+        WHERE kind = 'macro' AND author != ''
+        GROUP BY author_lower
+        ORDER BY cnt DESC, LOWER(MIN(author)) ASC
+        LIMIT 1
+    """
+    with _DB_LOCK:
+        conn = _connect(db_path)
+        try:
+            row = conn.execute(sql).fetchone()
+            return str(row["author"]) if row else ""
         finally:
             conn.close()

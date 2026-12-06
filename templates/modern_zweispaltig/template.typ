@@ -135,7 +135,7 @@
     grid(
       columns: (1fr, auto),
       align: (left, right),
-      [Luzerner Kantonalbank AG · Investment Office · #format-ch-date(src.publication_date)],
+      [Luzerner Kantonalbank AG · #format-ch-date(src.publication_date)],
       [Seite #counter(page).display("1 von 1", both: true)],
     )
   },

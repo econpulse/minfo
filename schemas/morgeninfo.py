@@ -40,6 +40,11 @@ class CompanyCommentBlock(BaseModel):
         default="",
         description="Erscheinungsdatum des Artikels (gesetzt bei gefilterten/zusammengesetzten PDFs)",
     )
+    source_doc_id: str = Field(
+        default="",
+        exclude=True,
+        description="Optionale Quell-Dokument-ID (nur zur Laufzeit bei gefilterten Ansichten)",
+    )
     source_pages: list[int] = Field(default_factory=list, description="Quellseiten (1-basiert)")
 
 
@@ -61,6 +66,11 @@ class MacroNewsBlock(BaseModel):
     publication_date: str = Field(
         default="",
         description="Erscheinungsdatum des Artikels (gesetzt bei gefilterten/zusammengesetzten PDFs)",
+    )
+    source_doc_id: str = Field(
+        default="",
+        exclude=True,
+        description="Optionale Quell-Dokument-ID (nur zur Laufzeit bei gefilterten Ansichten)",
     )
     source_pages: list[int] = Field(default_factory=list, description="Quellseiten (1-basiert)")
 

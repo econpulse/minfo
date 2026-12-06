@@ -5,8 +5,10 @@ Server-Handler für PDF-Upload, Import-Verarbeitung, JSON-Auswahl & Dashboard-Re
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
+import re
 from datetime import date, timedelta
 from pathlib import Path
 from shiny import Inputs, Outputs, Session, reactive, render, ui
@@ -14,10 +16,15 @@ from shiny import Inputs, Outputs, Session, reactive, render, ui
 from database.repository import parse_flexible_date
 from schemas.morgeninfo import MorgeninfoDocument
 from server.state import SessionState
+from services.author_backfill import (
+    assign_authors_in_imports,
+    get_missing_authors_overview,
+)
 from services.composer import (
     compose_document_filtered,
     list_available_authors,
     list_available_companies,
+    list_available_dates,
 )
 from services.pdf_importer import import_pdf_or_zip_batch
 from services.renderer import (
@@ -142,8 +149,6 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             logger.exception("PDF/ZIP-Import fehlgeschlagen")
             ui.notification_show(f"Fehler beim Import: {exc}", type="error", duration=7)
 
-    active_keyword: reactive.Value[str] = reactive.Value("")
-
     def _active_filter_days() -> int:
         try:
             val = input.filter_days()
@@ -191,55 +196,109 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         except Exception:
             return ""
 
-    @reactive.effect
-    def _sync_filter_choices() -> None:
+    def _highlight_html(text: str, kw: str) -> ui.HTML | str:
+        if not kw or not text:
+            return text
+        raw_tokens = [t.strip().strip('"').lstrip("-") for t in kw.split() if t.strip() and t not in ("OR", "||")]
+        tokens = [re.escape(t) for t in raw_tokens if t]
+        if not tokens:
+            return text
+        pattern = re.compile("(" + "|".join(tokens) + ")", re.IGNORECASE)
+        escaped = html.escape(text)
+        marked = pattern.sub(r'<mark class="mi-hl">\1</mark>', escaped)
+        return ui.HTML(marked)
+
+    @output
+    @render.ui
+    def calendar_dates_data() -> ui.Tag:
         _ = state.imports_version.get()
         days = _active_filter_days()
-        dates: list[str] = []
-        seen: set[str] = set()
-        for item in list_imports():
-            d = str(item.get("publication_date") or "").strip()
-            if d and d not in seen:
-                seen.add(d)
-                dates.append(d)
-        date_choices: dict[str, str] = {"__all__": "Alle"}
-        for d in dates:
-            date_choices[d] = d
+        cur_date = _active_filter_date()
+        dates = list_available_dates(days=days)
+        selected_date = cur_date if cur_date in dates else "__all__"
+        return ui.div(
+            id="mi-cal-data",
+            style="display: none;",
+            **{
+                "data-dates": json.dumps(dates),
+                "data-selected": selected_date,
+            },
+        )
+
+    last_author_choices: dict[str, str] | None = None
+    last_author_selected: str | None = None
+    last_company_choices: dict[str, str] | None = None
+    last_company_selected: str | None = None
+
+    @reactive.effect
+    def _sync_filter_choices() -> None:
+        nonlocal last_author_choices, last_author_selected, last_company_choices, last_company_selected
+        _ = state.imports_version.get()
+        days = _active_filter_days()
+        cur_date = _active_filter_date()
+        cur_author = _active_filter_author()
+        cur_company = _active_filter_company()
+        cur_keyword = _active_filter_keyword()
 
         author_choices: dict[str, str] = {"__all__": "Alle", "__none__": "Ohne Autor"}
-        for a in list_available_authors(days=days, sort_by="alpha_asc"):
+        for a in list_available_authors(
+            days=days,
+            sort_by="alpha_asc",
+            publication_date=cur_date,
+            company_key=cur_company,
+            keyword=cur_keyword,
+        ):
             name = str(a.get("author") or "").strip()
+            cnt = int(a.get("count") or 0)
             if name:
-                author_choices[name] = name
+                author_choices[name] = f"{name} ({cnt})"
 
         company_choices: dict[str, str] = {"__all__": "Alle"}
-        for c in list_available_companies(days=days, sort_by="alpha_asc"):
+        for c in list_available_companies(
+            days=days,
+            sort_by="alpha_asc",
+            publication_date=cur_date,
+            author=cur_author,
+            keyword=cur_keyword,
+        ):
             key = str(c.get("key") or "").strip()
             name = str(c.get("company_name") or key).strip()
             isin = str(c.get("isin") or "").strip()
+            cnt = int(c.get("count") or 0)
             if key:
-                company_choices[key] = f"{name} ({isin})" if isin else name
+                label = f"{name} ({isin})" if isin else name
+                company_choices[key] = f"{label} · {cnt}"
 
-        with reactive.isolate():
-            cur_date = _active_filter_date()
-            cur_author = _active_filter_author()
-            cur_company = _active_filter_company()
+        sel_author = cur_author if cur_author in author_choices else "__all__"
+        if author_choices != last_author_choices or sel_author != last_author_selected:
+            last_author_choices = author_choices
+            last_author_selected = sel_author
+            ui.update_selectize(
+                "filter_author",
+                choices=author_choices,
+                selected=sel_author,
+            )
 
-        ui.update_select(
-            "filter_date",
-            choices=date_choices,
-            selected=cur_date if cur_date in date_choices else "__all__",
-        )
-        ui.update_selectize(
-            "filter_author",
-            choices=author_choices,
-            selected=cur_author if cur_author in author_choices else "__all__",
-        )
-        ui.update_selectize(
-            "filter_company",
-            choices=company_choices,
-            selected=cur_company if cur_company in company_choices else "__all__",
-        )
+        sel_company = cur_company if cur_company in company_choices else "__all__"
+        if company_choices != last_company_choices or sel_company != last_company_selected:
+            last_company_choices = company_choices
+            last_company_selected = sel_company
+            ui.update_selectize(
+                "filter_company",
+                choices=company_choices,
+                selected=sel_company,
+            )
+
+    @reactive.effect
+    @reactive.event(input.reset_filters)
+    async def _on_reset_filters() -> None:
+        ui.update_select("filter_days", selected="30")
+        ui.update_selectize("filter_author", selected="__all__")
+        ui.update_selectize("filter_company", selected="__all__")
+        state.active_keyword.set("")
+        state.is_filtered_mode.set(False)
+        state.filter_total_count.set(0)
+        await session.send_custom_message("mi-reset-keyword", {})
 
     @reactive.effect
     @reactive.event(input.selected_import_id)
@@ -250,49 +309,39 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             return
         try:
             state.active_filter_value.set(val)
+            state.is_filtered_mode.set(False)
             state.current_doc.set(load_import(val))
         except Exception as exc:
             ui.notification_show(f"Auswahl konnte nicht geladen werden: {exc}", type="error", duration=5)
 
-    prev_filter_date = "__all__"
-    prev_filter_days = 30
-
     @reactive.effect
-    def _on_filter_changed() -> None:
-        nonlocal prev_filter_date, prev_filter_days
+    async def _on_filter_changed() -> None:
         _ = state.imports_version.get()
         days = _active_filter_days()
         date_val = _active_filter_date()
-
-        if date_val != "__all__" and days > 0:
-            cutoff = (date.today() - timedelta(days=days)).isoformat()
-            if date_val < cutoff:
-                if date_val != prev_filter_date:
-                    days = 0
-                    ui.update_select("filter_days", selected="0")
-                elif days != prev_filter_days:
-                    date_val = "__all__"
-                    ui.update_select("filter_date", selected="__all__")
-
-        prev_filter_date = date_val
-        prev_filter_days = days
-
         author_val = _active_filter_author()
         company_val = _active_filter_company()
         keyword_val = _active_filter_keyword()
-        active_keyword.set(keyword_val)
 
         if author_val != "__all__" or company_val != "__all__" or keyword_val:
-            doc = compose_document_filtered(
+            doc = await asyncio.to_thread(
+                compose_document_filtered,
                 publication_date=date_val,
                 author=author_val,
                 company_key=company_val,
                 keyword=keyword_val,
                 days=days,
             )
+            total = (len(doc.part2_companies) + len(doc.part3_macro_news)) if doc else 0
+            state.active_keyword.set(keyword_val)
+            state.is_filtered_mode.set(True)
+            state.filter_total_count.set(total)
             state.current_doc.set(doc)
             return
 
+        state.active_keyword.set("")
+        state.is_filtered_mode.set(False)
+        state.filter_total_count.set(0)
         items = _filter_imports_by_window(list_imports(), days, date_val)
         if not items:
             state.current_doc.set(None)
@@ -313,9 +362,8 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         _ = state.imports_version.get()
         days = _active_filter_days()
         date_val = _active_filter_date()
-        author_val = _active_filter_author()
-        company_val = _active_filter_company()
-        keyword_val = active_keyword.get()
+        is_filtered = state.is_filtered_mode.get()
+        total_count = state.filter_total_count.get()
         current = state.current_doc.get()
 
         def _make_item_button(title: str, meta: str, item_id: str, is_active: bool) -> ui.Tag:
@@ -332,30 +380,62 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 ),
             )
 
-        if author_val != "__all__" or company_val != "__all__" or keyword_val:
+        if is_filtered:
             if current is None or not (current.part2_companies or current.part3_macro_news):
-                return ui.p(
-                    "Keine Treffer für die gewählten Filter.",
-                    style="font-size: 12.5px; color: #5A687C; margin: 0;",
+                return ui.div(
+                    ui.p(
+                        "Keine Treffer für die gewählten Filter.",
+                        style="font-size: 12.5px; color: #5A687C; margin: 0 0 8px 0;",
+                    ),
+                    ui.tags.button(
+                        "Filter zurücksetzen",
+                        type="button",
+                        class_="btn btn-sm btn-outline-secondary",
+                        onclick="if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('reset_filters',Date.now(),{priority:'event'});}",
+                    ),
                 )
+            summary = ui.div(
+                f"{total_count} Treffer ({len(current.part2_companies)} Unternehmen · {len(current.part3_macro_news)} Makro)",
+                class_="mi-filter-summary",
+            )
             cards = []
             for comp in current.part2_companies:
-                cards.append(
-                    ui.div(
-                        ui.div(comp.company_name, class_="mi-import-date"),
-                        ui.div(f"{comp.publication_date} · {comp.headline}", class_="mi-import-meta"),
-                        class_="mi-import-item active",
+                if comp.source_doc_id:
+                    cards.append(
+                        _make_item_button(
+                            comp.company_name,
+                            f"{comp.publication_date} · {comp.headline}",
+                            comp.source_doc_id,
+                            True,
+                        )
                     )
-                )
+                else:
+                    cards.append(
+                        ui.div(
+                            ui.div(comp.company_name, class_="mi-import-date"),
+                            ui.div(f"{comp.publication_date} · {comp.headline}", class_="mi-import-meta"),
+                            class_="mi-import-item active",
+                        )
+                    )
             for macro in current.part3_macro_news:
-                cards.append(
-                    ui.div(
-                        ui.div(macro.headline or "Makro-Kommentar", class_="mi-import-date"),
-                        ui.div(f"{macro.publication_date} · Fokus & Makro", class_="mi-import-meta"),
-                        class_="mi-import-item active",
+                if macro.source_doc_id:
+                    cards.append(
+                        _make_item_button(
+                            macro.headline or "Makro-Kommentar",
+                            f"{macro.publication_date} · Fokus & Makro",
+                            macro.source_doc_id,
+                            True,
+                        )
                     )
-                )
-            return ui.div(*cards, class_="mi-import-list")
+                else:
+                    cards.append(
+                        ui.div(
+                            ui.div(macro.headline or "Makro-Kommentar", class_="mi-import-date"),
+                            ui.div(f"{macro.publication_date} · Fokus & Makro", class_="mi-import-meta"),
+                            class_="mi-import-item active",
+                        )
+                    )
+            return ui.div(summary, ui.div(*cards, class_="mi-import-list"))
 
         current_id = current.id if current else ""
         items = _filter_imports_by_window(list_imports(), days, date_val)
@@ -381,6 +461,20 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     def document_summary_header() -> ui.Tag:
         doc = state.current_doc.get()
         if doc is None:
+            if state.is_filtered_mode.get():
+                return ui.div(
+                    ui.h3("Keine Treffer für die aktuellen Filter", class_="mi-panel-title"),
+                    ui.p(
+                        "Passen Sie die Filterkriterien links an oder setzen Sie alle Filter zurück.",
+                        style="font-size: 13px; color: #5A687C; margin: 0 0 8px 0;",
+                    ),
+                    ui.tags.button(
+                        "Filter zurücksetzen",
+                        type="button",
+                        class_="btn btn-sm btn-outline-primary",
+                        onclick="if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('reset_filters',Date.now(),{priority:'event'});}",
+                    ),
+                )
             return ui.div(
                 ui.h3("Kein Morgeninfo geladen", class_="mi-panel-title"),
                 ui.p(
@@ -449,6 +543,8 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     async def typst_preview_view() -> ui.Tag:
         doc = state.current_doc.get()
         if doc is None:
+            if state.is_filtered_mode.get():
+                return ui.p("Keine Treffer für die aktuellen Filter.", style="color: #5A687C; margin-top: 12px;")
             return ui.p("Noch keine Daten vorhanden.", style="color: #5A687C; margin-top: 12px;")
 
         preview_doc = doc
@@ -475,7 +571,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
 
         tpl_id = _active_template_id()
         chart_months = _active_chart_months()
-        highlight_kw = active_keyword.get()
+        highlight_kw = state.active_keyword.get()
         try:
             svg_pages = await asyncio.to_thread(
                 compile_morgeninfo_svg,
@@ -507,7 +603,11 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     def extracted_blocks_view() -> ui.Tag:
         doc = state.current_doc.get()
         if doc is None:
+            if state.is_filtered_mode.get():
+                return ui.p("Keine Treffer für die aktuellen Filter.", style="color: #5A687C; margin-top: 12px;")
             return ui.p("Noch keine Daten vorhanden.", style="color: #5A687C; margin-top: 12px;")
+
+        kw = state.active_keyword.get()
 
         company_cards = []
         for comp in doc.part2_companies:
@@ -538,8 +638,8 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                         ui.div(*badges, class_="mi-block-badges"),
                         class_="mi-block-header",
                     ),
-                    ui.div(comp.headline, class_="mi-block-headline") if comp.headline else None,
-                    *[ui.p(p, class_="mi-block-para") for p in comp.paragraphs],
+                    ui.div(_highlight_html(comp.headline, kw), class_="mi-block-headline") if comp.headline else None,
+                    *[ui.p(_highlight_html(p, kw), class_="mi-block-para") for p in comp.paragraphs],
                     class_="mi-block-card",
                 )
             )
@@ -576,7 +676,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                         ),
                         class_="mi-block-header",
                     ),
-                    *[ui.p(p, class_="mi-block-para") for p in macro.paragraphs],
+                    *[ui.p(_highlight_html(p, kw), class_="mi-block-para") for p in macro.paragraphs],
                     class_="mi-block-card is-macro",
                 )
             )
@@ -635,5 +735,216 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             return ui.p("Noch keine Daten vorhanden.", style="color: #5A687C; margin-top: 12px;")
         return ui.div(
             ui.tags.pre(doc.model_dump_json(indent=2), class_="mi-json-pre"),
+            style="padding-top: 12px;",
+        )
+
+    def _refresh_after_author_update(updated_docs: list[str]) -> None:
+        if updated_docs:
+            cur = state.current_doc.get()
+            if cur is not None and cur.id in updated_docs:
+                try:
+                    state.current_doc.set(load_import(cur.id))
+                except Exception:
+                    pass
+        state.imports_version.set(state.imports_version.get() + 1)
+
+    @reactive.effect
+    @reactive.event(input.apply_single_author)
+    def _on_apply_single_author() -> None:
+        payload = input.apply_single_author()
+        if not isinstance(payload, dict):
+            return
+        author = str(payload.get("author") or "").strip()
+        if not author:
+            ui.notification_show("Kein Autor ausgewählt – Eintrag bleibt offen.", type="warning", duration=3)
+            return
+        try:
+            count, updated_docs = assign_authors_in_imports([payload])
+            _refresh_after_author_update(updated_docs)
+            if count > 0:
+                ui.notification_show(f"Autor «{author}» übernommen.", type="message", duration=3)
+        except Exception as exc:
+            logger.exception("Autor konnte nicht übernommen werden")
+            ui.notification_show(f"Fehler beim Speichern: {exc}", type="error", duration=5)
+
+    @reactive.effect
+    @reactive.event(input.apply_all_missing_authors)
+    def _on_apply_all_missing_authors() -> None:
+        payload = input.apply_all_missing_authors()
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            return
+        try:
+            count, updated_docs = assign_authors_in_imports(items)
+            _refresh_after_author_update(updated_docs)
+            if count > 0:
+                ui.notification_show(
+                    f"{count} Autor(en) in {len(updated_docs)} Ausgabe(n) übernommen.",
+                    type="message",
+                    duration=4,
+                )
+            else:
+                ui.notification_show("Keine Autoren zum Übernehmen ausgewählt.", type="warning", duration=3)
+        except Exception as exc:
+            logger.exception("Massenübernahme der Autoren fehlgeschlagen")
+            ui.notification_show(f"Fehler beim Speichern: {exc}", type="error", duration=5)
+
+    @output
+    @render.ui
+    def missing_authors_view() -> ui.Tag:
+        _ = state.imports_version.get()
+        overview = get_missing_authors_overview()
+        comp_items = overview["companies"]
+        macro_items = overview["macros"]
+        all_authors: list[str] = overview["all_authors"]
+
+        if not comp_items and not macro_items:
+            return ui.div(
+                ui.p(
+                    "Alle importierten Artikel in Teil 2 und Teil 3 haben bereits einen Autor.",
+                    style="color: #5A687C; margin-top: 12px;",
+                ),
+            )
+
+        def _render_row(item: dict, idx: int) -> ui.Tag:
+            select_id = f"ma_select_{idx}"
+            custom_id = f"ma_custom_{idx}"
+            suggested = str(item.get("suggested_author") or "").strip()
+            options_list = [suggested] if suggested and suggested not in all_authors else []
+            options_list.extend(all_authors)
+
+            option_tags = [
+                ui.tags.option("— offen lassen —", value="", selected=(suggested == "")),
+                *[
+                    ui.tags.option(
+                        auth,
+                        value=auth,
+                        selected=(auth == suggested),
+                    )
+                    for auth in options_list
+                ],
+                ui.tags.option("✏️ Neuen Autor eingeben…", value="__custom__"),
+            ]
+
+            title = (
+                str(item.get("company_name") or item.get("isin") or "Unternehmen")
+                if item["kind"] == "company"
+                else str(item.get("headline") or "Makro-Kommentar")
+            )
+            meta_parts = [str(item.get("publication_date") or "o. D.")]
+            if item["kind"] == "company" and item.get("isin"):
+                meta_parts.append(str(item["isin"]))
+            if item["kind"] == "company" and item.get("headline"):
+                meta_parts.append(str(item["headline"]))
+
+            single_payload = json.dumps(
+                {
+                    "doc_id": item["doc_id"],
+                    "kind": item["kind"],
+                    "order": int(item["block_order"]),
+                }
+            )
+
+            return ui.div(
+                ui.div(
+                    ui.div(
+                        ui.span(title, class_="mi-block-company"),
+                        *(
+                            [ui.span(f"Vorschlag: {suggested}", class_="mi-badge")]
+                            if suggested
+                            else []
+                        ),
+                        class_="mi-ma-title-row",
+                    ),
+                    ui.div(" · ".join(meta_parts), class_="mi-import-meta"),
+                    class_="mi-ma-info",
+                ),
+                ui.div(
+                    ui.tags.select(
+                        *option_tags,
+                        id=select_id,
+                        class_="form-select form-select-sm ma-author-select",
+                        onchange=(
+                            f"var c=document.getElementById('{custom_id}');"
+                            f"if(c){{c.style.display=(this.value==='__custom__')?'block':'none';"
+                            f"if(this.value==='__custom__'){{c.focus();}}}}"
+                        ),
+                        **{
+                            "data-doc-id": str(item["doc_id"]),
+                            "data-kind": str(item["kind"]),
+                            "data-order": str(item["block_order"]),
+                        },
+                    ),
+                    ui.tags.input(
+                        id=custom_id,
+                        type="text",
+                        placeholder="Neuer Autorenname…",
+                        class_="form-control form-control-sm ma-custom-author",
+                        style="display: none;",
+                        **{"data-for-select": select_id},
+                    ),
+                    ui.tags.button(
+                        "Autor übernehmen",
+                        type="button",
+                        class_="btn btn-outline-primary btn-sm",
+                        onclick=(
+                            f"var sel=document.getElementById('{select_id}');"
+                            f"var cus=document.getElementById('{custom_id}');"
+                            f"var auth=(sel&&sel.value==='__custom__')?(cus?cus.value.trim():''):(sel?sel.value:'');"
+                            f"var p={single_payload};"
+                            f"p.author=auth;p.ts=Date.now();"
+                            f"if(window.Shiny&&window.Shiny.setInputValue){{window.Shiny.setInputValue('apply_single_author',p,{{priority:'event'}});}}"
+                        ),
+                    ),
+                    class_="mi-ma-actions",
+                ),
+                class_="mi-ma-row",
+            )
+
+        row_counter = 0
+        comp_rows = []
+        for it in comp_items:
+            row_counter += 1
+            comp_rows.append(_render_row(it, row_counter))
+
+        macro_rows = []
+        for it in macro_items:
+            row_counter += 1
+            macro_rows.append(_render_row(it, row_counter))
+
+        bulk_js = (
+            "var selects=document.querySelectorAll('.ma-author-select');"
+            "var items=[];"
+            "selects.forEach(function(s){"
+            "var val=s.value;"
+            "if(val==='__custom__'){"
+            "var cus=document.querySelector('.ma-custom-author[data-for-select=\"'+s.id+'\"]');"
+            "val=cus?cus.value.trim():'';"
+            "}"
+            "if(val){items.push({doc_id:s.getAttribute('data-doc-id'),kind:s.getAttribute('data-kind'),order:parseInt(s.getAttribute('data-order')||'0',10),author:val});}"
+            "});"
+            "if(window.Shiny&&window.Shiny.setInputValue){"
+            "window.Shiny.setInputValue('apply_all_missing_authors',{items:items,ts:Date.now()},{priority:'event'});"
+            "}"
+        )
+
+        return ui.div(
+            ui.div(
+                ui.span(
+                    f"{len(comp_items)} Unternehmen · {len(macro_items)} Fokus & Makro ohne Autor",
+                    class_="mi-pill",
+                ),
+                ui.tags.button(
+                    "Alle Autoren übernehmen",
+                    type="button",
+                    class_="btn btn-primary btn-sm",
+                    onclick=bulk_js,
+                ),
+                class_="mi-ma-toolbar",
+            ),
+            ui.h4("Teil 2 — Unternehmens-Kommentare ohne Autor", class_="mi-section-heading"),
+            *(comp_rows or [ui.p("Alle Unternehmens-Kommentare haben einen Autor.", style="color: #5A687C;")]),
+            ui.h4("Teil 3 — Fokus & Makro ohne Autor", class_="mi-section-heading", style="margin-top: 20px;"),
+            *(macro_rows or [ui.p("Alle Fokus-&-Makro-Beiträge haben einen Autor.", style="color: #5A687C;")]),
             style="padding-top: 12px;",
         )

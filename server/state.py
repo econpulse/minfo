@@ -11,3 +11,6 @@ class SessionState:
         self.current_doc: reactive.Value[MorgeninfoDocument | None] = reactive.Value(None)
         self.imports_version: reactive.Value[int] = reactive.Value(0)
         self.active_filter_value: reactive.Value[str] = reactive.Value("")
+        self.active_keyword: reactive.Value[str] = reactive.Value("")
+        self.is_filtered_mode: reactive.Value[bool] = reactive.Value(False)
+        self.filter_total_count: reactive.Value[int] = reactive.Value(0)

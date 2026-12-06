@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from shiny import ui
 
+from services.composer import list_available_dates
+
 
 def upload_sidebar_ui() -> ui.Tag:
     return ui.tags.aside(
@@ -34,14 +36,46 @@ def upload_sidebar_ui() -> ui.Tag:
             class_="mi-panel",
         ),
         ui.div(
-            ui.h3("PDF zusammenstellen & Filter", class_="mi-panel-title"),
             ui.div(
-                ui.input_select(
-                    "filter_date",
-                    "Datum",
-                    choices={"__all__": "Alle"},
-                    selected="__all__",
-                    width="100%",
+                ui.h3("PDF zusammenstellen & Filter", class_="mi-panel-title", style="margin-bottom: 0;"),
+                ui.tags.button(
+                    "Zurücksetzen",
+                    id="filter_reset_btn",
+                    type="button",
+                    title="Alle Filter zurücksetzen",
+                    class_="mi-reset-link",
+                ),
+                class_="mi-panel-header-row",
+            ),
+            ui.div(
+                ui.div(
+                    ui.tags.label(
+                        "Datum",
+                        for_="filter_date_btn",
+                        class_="control-label",
+                    ),
+                    ui.div(
+                        ui.tags.button(
+                            ui.span("Alle", id="filter_date_label"),
+                            id="filter_date_btn",
+                            type="button",
+                            class_="form-select mi-cal-trigger",
+                            aria_haspopup="dialog",
+                            aria_expanded="false",
+                        ),
+                        ui.div(
+                            id="filter_date_popover",
+                            class_="mi-cal-popover",
+                            role="dialog",
+                            aria_label="Ausgabedatum wählen",
+                            style="display: none;",
+                            **{"data-init-dates": ",".join(list_available_dates(days=30))},
+                        ),
+                        ui.output_ui("calendar_dates_data"),
+                        class_="mi-cal-wrapper",
+                    ),
+                    class_="form-group shiny-input-container",
+                    style="width: 100%; min-width: 0;",
                 ),
                 ui.input_select(
                     "filter_days",
@@ -56,7 +90,7 @@ def upload_sidebar_ui() -> ui.Tag:
                     selected="30",
                     width="100%",
                 ),
-                style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;",
+                style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 8px;",
             ),
             ui.div(
                 ui.input_selectize(
@@ -65,7 +99,11 @@ def upload_sidebar_ui() -> ui.Tag:
                     choices={"__all__": "Alle", "__none__": "Ohne Autor"},
                     selected="__all__",
                     width="100%",
-                    options={"openOnFocus": True, "selectOnTab": True},
+                    options={
+                        "openOnFocus": True,
+                        "selectOnTab": True,
+                        "placeholder": "Autor suchen…",
+                    },
                 ),
                 ui.input_selectize(
                     "filter_company",
@@ -73,41 +111,29 @@ def upload_sidebar_ui() -> ui.Tag:
                     choices={"__all__": "Alle"},
                     selected="__all__",
                     width="100%",
-                    options={"openOnFocus": True, "selectOnTab": True},
+                    options={
+                        "openOnFocus": True,
+                        "selectOnTab": True,
+                        "placeholder": "Unternehmen suchen…",
+                    },
                 ),
                 style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;",
             ),
             ui.div(
+                ui.tags.label(
+                    "Stichwortsuche (AND, OR, \"Phrase\", -Ausschluss)",
+                    for_="filter_keyword",
+                    class_="control-label",
+                    style="font-size: 12px; margin-bottom: 4px; display: block;",
+                ),
                 ui.div(
                     ui.tags.input(
                         id="filter_keyword",
                         type="text",
-                        list="mi-keyword-datalist",
-                        placeholder="Keyword (z. B. SNB, Fed, Zins)…",
+                        placeholder="Keyword (z. B. SNB, Fed OR EZB, \"Zins\")…",
                         class_="form-control form-control-sm",
                         style="padding-right: 26px;",
                         autocomplete="off",
-                        oninput=(
-                            "clearTimeout(window._miSearchTimer);"
-                            "var v=this.value;"
-                            "var clr=document.getElementById('filter_keyword_clear');"
-                            "if(clr){clr.style.display=v?'flex':'none';}"
-                            "window._miSearchTimer=setTimeout(function(){"
-                            "if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('filter_keyword',v);}"
-                            "},280);"
-                        ),
-                        onkeydown=(
-                            "if(event.key==='Enter'){"
-                            "clearTimeout(window._miSearchTimer);"
-                            "if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('filter_keyword',this.value,{priority:'event'});}"
-                            "}else if(event.key==='Escape'){"
-                            "clearTimeout(window._miSearchTimer);"
-                            "this.value='';"
-                            "var clr=document.getElementById('filter_keyword_clear');"
-                            "if(clr){clr.style.display='none';}"
-                            "if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('filter_keyword','',{priority:'event'});}"
-                            "}"
-                        ),
                     ),
                     ui.tags.button(
                         "×",
@@ -115,33 +141,9 @@ def upload_sidebar_ui() -> ui.Tag:
                         type="button",
                         title="Keyword löschen",
                         aria_label="Keyword löschen",
-                        style=(
-                            "display: none; position: absolute; right: 6px; top: 50%; transform: translateY(-50%); "
-                            "border: none; background: transparent; color: #5A687C; font-size: 16px; "
-                            "line-height: 1; padding: 0 4px; cursor: pointer; align-items: center; justify-content: center;"
-                        ),
-                        onclick=(
-                            "clearTimeout(window._miSearchTimer);"
-                            "var inp=document.getElementById('filter_keyword');"
-                            "if(inp){inp.value='';inp.focus();}"
-                            "this.style.display='none';"
-                            "if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('filter_keyword','',{priority:'event'});}"
-                        ),
+                        class_="mi-keyword-clear",
                     ),
                     style="position: relative;",
-                ),
-                ui.tags.datalist(
-                    *[
-                        ui.tags.option(value=kw)
-                        for kw in ("SNB", "Fed", "EZB", "Zins", "Inflation", "KI", "Aktienrückkauf", "Dividende")
-                    ],
-                    id="mi-keyword-datalist",
-                ),
-                ui.tags.script(
-                    "document.addEventListener('shiny:connected', function(){"
-                    "var el=document.getElementById('filter_keyword');"
-                    "if(window.Shiny&&window.Shiny.setInputValue){window.Shiny.setInputValue('filter_keyword', el?el.value:'');}"
-                    "});"
                 ),
                 style="margin-bottom: 10px;",
             ),
