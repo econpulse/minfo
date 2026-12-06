@@ -380,18 +380,18 @@ def render_rating_phase_chart_svg(
     for idx, ph in enumerate(phases):
         p_start = max(first_date, ph["start_date"])
         p_end = min(last_date, ph["end_date"])
-        if p_end <= first_date or p_start >= last_date:
+        if p_end < first_date or p_start > last_date:
             continue
         x1 = _x(p_start)
         x2 = _x(p_end)
-        if x2 - x1 < 2.0:
-            x2 = min(plot_r, x1 + 4.0)
+        if x2 - x1 < 4.0:
+            x1 = max(plot_l, x2 - 4.0)
         fill_c, stroke_c, text_c = _rating_phase_palette(ph["rating"])
         phase_rects.append(
             f'<rect x="{x1:.1f}" y="{plot_t:.1f}" width="{(x2 - x1):.1f}" height="{plot_h:.1f}" '
             f'fill="{fill_c}" fill-opacity="0.65"/>'
         )
-        if idx > 0 and ph["start_date"] > first_date and ph["start_date"] < last_date:
+        if idx > 0 and ph["start_date"] > first_date and ph["start_date"] <= last_date:
             phase_rects.append(
                 f'<line x1="{x1:.1f}" y1="{plot_t:.1f}" x2="{x1:.1f}" y2="{plot_b:.1f}" '
                 f'stroke="{stroke_c}" stroke-width="1.2" stroke-dasharray="3 3"/>'
@@ -406,6 +406,12 @@ def render_rating_phase_chart_svg(
         if r_low not in seen_ratings_lower:
             seen_ratings_lower.add(r_low)
             seen_legend.append((ph["rating"], fill_c, stroke_c, text_c))
+
+    if not phases:
+        phase_labels.append(
+            f'<text x="{(plot_l + 8):.1f}" y="{(plot_t + 13):.1f}" text-anchor="start" '
+            f'font-size="10" fill="#64748B">Rating unbekannt (reiner Kursverlauf)</text>'
+        )
 
     # Y-Grid & Ticks
     grid_parts: list[str] = []
@@ -426,13 +432,60 @@ def render_rating_phase_chart_svg(
     last_x, last_y = _x(last_date), _y(last_val)
     end_dot = f'<circle cx="{last_x:.1f}" cy="{last_y:.1f}" r="3.5" fill="#002855" stroke="#FFFFFF" stroke-width="1.2"/>'
 
-    # X-Achsen-Labels (Start, Mitte, Ende)
-    mid_date = first_date + timedelta(days=total_days // 2)
-    x_labels = (
-        f'<text x="{plot_l:.1f}" y="{(h - 10):.1f}" text-anchor="start" font-size="10" fill="#64748B">{first_date.strftime("%d.%m.%Y")}</text>'
-        f'<text x="{((plot_l + plot_r) / 2):.1f}" y="{(h - 10):.1f}" text-anchor="middle" font-size="10" fill="#64748B">{mid_date.strftime("%d.%m.%Y")}</text>'
-        f'<text x="{plot_r:.1f}" y="{(h - 10):.1f}" text-anchor="end" font-size="10" fill="#64748B">{last_date.strftime("%d.%m.%Y")}</text>'
-    )
+    # Kalender-proportionale X-Achsen-Ticks an echten Monatsanfängen
+    month_abbr = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+    if total_days <= 75:
+        month_step = 1
+    elif total_days <= 240:
+        month_step = 1
+    elif total_days <= 520:
+        month_step = 2
+    else:
+        month_step = 3
+
+    tick_dates: list[date] = []
+    cur_m = date(first_date.year, first_date.month, 1)
+    if cur_m < first_date:
+        nm = cur_m.month + 1
+        ny = cur_m.year + (1 if nm > 12 else 0)
+        nm = 1 if nm > 12 else nm
+        cur_m = date(ny, nm, 1)
+    while cur_m <= last_date:
+        tick_dates.append(cur_m)
+        total_m = cur_m.year * 12 + (cur_m.month - 1) + month_step
+        cur_m = date(total_m // 12, (total_m % 12) + 1, 1)
+
+    x_tick_parts: list[str] = []
+    last_lbl_x = -999.0
+    for td in tick_dates:
+        xx = _x(td)
+        if xx - last_lbl_x < 48.0:
+            continue
+        if xx < plot_l + 18.0 or xx > plot_r - 18.0:
+            continue
+        last_lbl_x = xx
+        lbl = f"{month_abbr[td.month - 1]} {str(td.year)[2:]}"
+        x_tick_parts.append(
+            f'<line x1="{xx:.1f}" y1="{plot_t:.1f}" x2="{xx:.1f}" y2="{plot_b:.1f}" '
+            f'stroke="#E2E8F0" stroke-width="0.7"/>'
+        )
+        x_tick_parts.append(
+            f'<line x1="{xx:.1f}" y1="{plot_b:.1f}" x2="{xx:.1f}" y2="{(plot_b + 4):.1f}" '
+            f'stroke="#94A3B8" stroke-width="1"/>'
+        )
+        x_tick_parts.append(
+            f'<text x="{xx:.1f}" y="{(h - 10):.1f}" text-anchor="middle" font-size="10" fill="#64748B">{lbl}</text>'
+        )
+
+    if not x_tick_parts:
+        x_tick_parts.append(
+            f'<text x="{plot_l:.1f}" y="{(h - 10):.1f}" text-anchor="start" font-size="10" fill="#64748B">{first_date.strftime("%d.%m.%Y")}</text>'
+        )
+        x_tick_parts.append(
+            f'<text x="{plot_r:.1f}" y="{(h - 10):.1f}" text-anchor="end" font-size="10" fill="#64748B">{last_date.strftime("%d.%m.%Y")}</text>'
+        )
+
+    x_labels = "".join(x_tick_parts)
 
     title_str = f"{company_name} ({clean_isin})" if clean_isin else company_name
     header = (

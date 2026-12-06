@@ -151,3 +151,14 @@ def test_compute_rating_phases_and_render_svg() -> None:
     )
     assert svg_live is not None
     assert "BP PLC (GB0007980591)" in svg_live
+
+    # Auch ohne bekannte Rating-Information wird der Kurschart angezeigt
+    svg_unrated = render_rating_phase_chart_svg(
+        "CH0126881561",
+        "Swiss Re",
+        [{"publication_date": "2026-12-04", "rating": ""}],
+        as_of_date="2026-12-06",
+    )
+    assert svg_unrated is not None
+    assert "Rating unbekannt" in svg_unrated
+    assert "<polyline" in svg_unrated
