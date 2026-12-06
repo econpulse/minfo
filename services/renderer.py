@@ -17,6 +17,7 @@ from typing import Any
 import typst
 
 from config import ASSETS_DIR, FONTS_DIR, LOGOS_DIR, TEMPLATES_DIR, TYPST_CACHE_DIR, WWW_DIR
+from database.repository import parse_flexible_date
 from schemas.morgeninfo import MorgeninfoDocument
 from services.chart_generator import build_isin_charts_for_companies
 from services.company_mapping import get_linked_isins
@@ -165,16 +166,11 @@ def _prepare_payload_json(
     )
     for comp in companies:
         isin_upper = str(comp.get("isin") or "").strip().upper()
-        eff_pub = str(comp.get("publication_date") or doc.source.publication_date or "").strip()
-        if isin_upper:
-            comp["chart_asset"] = (
-                chart_map.get(f"{isin_upper}@{eff_pub}")
-                or chart_map.get(isin_upper)
-            )
-            comp["chart_asset_wide"] = (
-                chart_map_wide.get(f"{isin_upper}@{eff_pub}")
-                or chart_map_wide.get(isin_upper)
-            )
+        eff_pub_dt = parse_flexible_date(comp.get("publication_date") or doc.source.publication_date)
+        eff_pub_key = eff_pub_dt.isoformat() if eff_pub_dt is not None else ""
+        if isin_upper and eff_pub_key:
+            comp["chart_asset"] = chart_map.get(f"{isin_upper}@{eff_pub_key}")
+            comp["chart_asset_wide"] = chart_map_wide.get(f"{isin_upper}@{eff_pub_key}")
         else:
             comp["chart_asset"] = None
             comp["chart_asset_wide"] = None

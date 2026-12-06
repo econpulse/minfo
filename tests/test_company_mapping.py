@@ -208,3 +208,50 @@ def test_chart_generator_resolves_old_isin_via_mapping(tmp_path: Path, monkeypat
     svg_file = charts_dir / Path(assets["CH_OLD_SWISSRE"]).name
     assert svg_file.exists()
     assert "<svg" in svg_file.read_text(encoding="utf-8")
+
+
+def test_renderer_never_leaks_future_chart_to_older_article() -> None:
+    import json
+    from services.renderer import _prepare_payload_json
+
+    doc = MorgeninfoDocument(
+        id="composed_mix",
+        source=ImportSourceMetadata(
+            filename="Filter: Swiss Re",
+            sha256="composed",
+            page_count=1,
+            publication_date="2026-12-04",
+            pdf_created_at="",
+            imported_at="2026-12-06T10:00:00+01:00",
+        ),
+        part2_companies=[
+            CompanyCommentBlock(
+                id="comp_01",
+                order=1,
+                company_name="Swiss Re",
+                isin="CH0126881561",
+                publication_date="2026-12-04",
+                headline="Neu 2026",
+                paragraphs=["Text 2026."],
+                full_text="Text 2026.",
+                source_pages=[2],
+            ),
+            CompanyCommentBlock(
+                id="comp_02",
+                order=2,
+                company_name="Swiss Re",
+                isin="CH0126881561",
+                publication_date="2022-03-15",
+                headline="Alt 2022",
+                paragraphs=["Text 2022."],
+                full_text="Text 2022.",
+                source_pages=[2],
+            ),
+        ],
+        part3_macro_news=[],
+    )
+    payload = json.loads(_prepare_payload_json(doc, chart_months=12))
+    c_2026, c_2022 = payload["part2_companies"]
+    assert c_2026["chart_asset"] is not None
+    assert c_2022["chart_asset"] is None
+    assert c_2022["chart_asset_wide"] is None
