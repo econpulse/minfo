@@ -150,34 +150,5 @@ def upload_sidebar_ui() -> ui.Tag:
             ui.output_ui("saved_imports_list"),
             class_="mi-panel",
         ),
-        ui.div(
-            ui.h3("Backup & Wiederherstellung", class_="mi-panel-title"),
-            ui.download_button(
-                "download_backup_zip",
-                "Backup exportieren (.zip)",
-                class_="btn btn-outline-primary btn-sm w-100",
-                style="margin-bottom: 10px;",
-            ),
-            ui.input_radio_buttons(
-                "backup_import_mode",
-                "Import-Modus",
-                choices={
-                    "merge": "Zusammenführen",
-                    "replace": "Ersetzen",
-                },
-                selected="merge",
-                inline=True,
-            ),
-            ui.input_file(
-                "backup_zip_upload",
-                "Backup wiederherstellen (.zip)",
-                accept=[".zip"],
-                multiple=False,
-                button_label="ZIP wählen…",
-                placeholder="Backup-.zip laden",
-                width="100%",
-            ),
-            class_="mi-panel",
-        ),
         class_="mi-sidebar",
     )

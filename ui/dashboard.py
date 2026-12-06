@@ -74,6 +74,48 @@ def dashboard_ui() -> ui.Tag:
                     "Fehlende Autoren",
                     ui.output_ui("missing_authors_view"),
                 ),
+                ui.nav_panel(
+                    "Backup & Wiederherstellung",
+                    ui.div(
+                        ui.h4("Backup exportieren", class_="mi-section-heading"),
+                        ui.p(
+                            "Sichert alle importierten Ausgaben (JSON inkl. nachgetragener Autoren), "
+                            "Makro-Charts und Unternehmens-Logos als ZIP-Archiv.",
+                            style="font-size: 13px; color: #5A687C; margin-bottom: 10px;",
+                        ),
+                        ui.download_button(
+                            "download_backup_zip",
+                            "Backup exportieren (.zip)",
+                            class_="btn btn-outline-primary btn-sm",
+                            style="margin-bottom: 20px;",
+                        ),
+                        ui.h4("Backup wiederherstellen", class_="mi-section-heading"),
+                        ui.p(
+                            "Lädt ein zuvor exportiertes Backup-.zip und baut den SQLite-Suchindex automatisch neu auf.",
+                            style="font-size: 13px; color: #5A687C; margin-bottom: 10px;",
+                        ),
+                        ui.input_radio_buttons(
+                            "backup_import_mode",
+                            "Import-Modus",
+                            choices={
+                                "merge": "Zusammenführen (bestehende behalten)",
+                                "replace": "Ersetzen (Bestand überschreiben)",
+                            },
+                            selected="merge",
+                            inline=True,
+                        ),
+                        ui.input_file(
+                            "backup_zip_upload",
+                            "Backup wiederherstellen (.zip)",
+                            accept=[".zip"],
+                            multiple=False,
+                            button_label="ZIP wählen…",
+                            placeholder="Backup-.zip laden",
+                            width="360px",
+                        ),
+                        style="padding-top: 12px; max-width: 640px;",
+                    ),
+                ),
                 id="main_tabs",
             ),
             class_="mi-panel",
