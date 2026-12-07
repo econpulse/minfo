@@ -887,3 +887,33 @@ mark.mi-hl {
   justify-content: flex-end;
 }
 
+
+/* --- Analysten-Evaluations-Dashboard (Teamleitung) --- */
+.mi-analyst-main {
+  max-width: 1440px;
+  margin: 16px auto;
+  padding: 0 20px 28px 20px;
+}
+
+.mi-analyst-warn {
+  background: #FEF3C7;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  margin-bottom: 12px;
+}
+
+.mi-analyst-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 980px) {
+  .mi-analyst-charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
