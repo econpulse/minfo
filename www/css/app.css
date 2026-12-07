@@ -917,3 +917,25 @@ mark.mi-hl {
     grid-template-columns: 1fr;
   }
 }
+
+table.mi-sortable-table thead th[data-sort-type] {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+table.mi-sortable-table thead th[data-sort-type]::after {
+  content: " ⇅";
+  font-size: 10px;
+  color: #94A3B8;
+}
+
+table.mi-sortable-table thead th[data-sort-dir="asc"]::after {
+  content: " ▲";
+  color: var(--lukb-navy, #002855);
+}
+
+table.mi-sortable-table thead th[data-sort-dir="desc"]::after {
+  content: " ▼";
+  color: var(--lukb-navy, #002855);
+}

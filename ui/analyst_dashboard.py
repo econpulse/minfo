@@ -98,6 +98,7 @@ def analyst_app_ui_factory() -> ui.Tag:
         ui.tags.head(
             ui.tags.title("LUKB-Morgeninfo — Analysten-Evaluation"),
             ui.tags.link(rel="stylesheet", href=_asset_url("css/app.css")),
+            ui.tags.script(src=_asset_url("js/table_sort.js")),
         ),
         ui.tags.header(
             ui.div(

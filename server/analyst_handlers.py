@@ -33,6 +33,12 @@ def _fmt_num(val: float | None, decimals: int = 2) -> str:
     return f"{val:.{decimals}f}"
 
 
+def _num_sort(val: float | int | None) -> str:
+    if val is None or not math.isfinite(float(val)):
+        return ""
+    return f"{float(val):.6f}"
+
+
 def _rating_badge(rating: str) -> ui.Tag:
     low = (rating or "").strip().lower()
     if not low:
@@ -258,26 +264,50 @@ def register_analyst_handlers(
                             f"{r['observations_count']} Kommentare · {r['phases_count']} Phasen",
                             style="font-size: 11px; color: #64748B;",
                         ),
+                        **{"data-sort": r["author"]},
                     ),
-                    ui.tags.td(f"{r['active_coverage_count']} / {r['coverage_count']}"),
+                    ui.tags.td(
+                        f"{r['active_coverage_count']} / {r['coverage_count']}",
+                        **{"data-sort": _num_sort(r["coverage_count"])},
+                    ),
                     ui.tags.td(
                         ui.div(f"{r['changes_count']} ({r['upgrades_count']}↑ / {r['downgrades_count']}↓)"),
                         ui.div(
                             f"roll. 12M: {r['changes_rolling_12m']} · {r['changes_per_year']:.1f}/J",
                             style="font-size: 11px; color: #64748B;",
                         ),
+                        **{"data-sort": _num_sort(r["changes_count"])},
                     ),
-                    ui.tags.td(_fmt_pct(r["churn_rate_12m_pct"], signed=False)),
-                    ui.tags.td(_fmt_pct(r["flip_flop_rate_pct"], signed=False)),
+                    ui.tags.td(
+                        _fmt_pct(r["churn_rate_12m_pct"], signed=False),
+                        **{"data-sort": _num_sort(r["churn_rate_12m_pct"])},
+                    ),
+                    ui.tags.td(
+                        _fmt_pct(r["flip_flop_rate_pct"], signed=False),
+                        **{"data-sort": _num_sort(r["flip_flop_rate_pct"])},
+                    ),
                     ui.tags.td(
                         f"{_fmt_pct(r['stale_90_pct'], signed=False)} ({r['stale_90_count']})"
                         if r["stale_90_pct"] is not None
-                        else "—"
+                        else "—",
+                        **{"data-sort": _num_sort(r["stale_90_pct"])},
                     ),
-                    ui.tags.td(f"{_fmt_pct(r['hit_rate_pct'], signed=False)}{sample_hint}"),
-                    ui.tags.td(_pct_span(r["rating_spread_pct"])),
-                    ui.tags.td(_fmt_num(r["payoff_ratio"], 2)),
-                    ui.tags.td(_fmt_num(r["rank_ic"], 2)),
+                    ui.tags.td(
+                        f"{_fmt_pct(r['hit_rate_pct'], signed=False)}{sample_hint}",
+                        **{"data-sort": _num_sort(r["hit_rate_pct"])},
+                    ),
+                    ui.tags.td(
+                        _pct_span(r["rating_spread_pct"]),
+                        **{"data-sort": _num_sort(r["rating_spread_pct"])},
+                    ),
+                    ui.tags.td(
+                        _fmt_num(r["payoff_ratio"], 2),
+                        **{"data-sort": _num_sort(r["payoff_ratio"])},
+                    ),
+                    ui.tags.td(
+                        _fmt_num(r["rank_ic"], 2),
+                        **{"data-sort": _num_sort(r["rank_ic"])},
+                    ),
                     class_=row_cls,
                     title="Klicken für Analysten-Deep-Dive",
                     onclick=(
@@ -296,20 +326,20 @@ def register_analyst_handlers(
                 ui.tags.table(
                     ui.tags.thead(
                         ui.tags.tr(
-                            ui.tags.th("Analyst"),
-                            ui.tags.th("Coverage (Aktiv/Ges.)"),
-                            ui.tags.th("Rating-Wechsel"),
-                            ui.tags.th("Turnover 12M"),
-                            ui.tags.th("Flip-Flop ≤90T"),
-                            ui.tags.th("Stale >90T"),
-                            ui.tags.th("Trefferquote"),
-                            ui.tags.th("Rating-Spread"),
-                            ui.tags.th("Payoff"),
-                            ui.tags.th("Rank-IC"),
+                            ui.tags.th("Analyst", **{"data-sort-type": "text"}),
+                            ui.tags.th("Coverage (Aktiv/Ges.)", **{"data-sort-type": "num"}),
+                            ui.tags.th("Rating-Wechsel", **{"data-sort-type": "num"}),
+                            ui.tags.th("Turnover 12M", **{"data-sort-type": "num"}),
+                            ui.tags.th("Flip-Flop ≤90T", **{"data-sort-type": "num"}),
+                            ui.tags.th("Stale >90T", **{"data-sort-type": "num"}),
+                            ui.tags.th("Trefferquote", **{"data-sort-type": "num"}),
+                            ui.tags.th("Rating-Spread", **{"data-sort-type": "num"}),
+                            ui.tags.th("Payoff", **{"data-sort-type": "num"}),
+                            ui.tags.th("Rank-IC", **{"data-sort-type": "num"}),
                         )
                     ),
                     ui.tags.tbody(*tr_list),
-                    class_="table table-sm table-hover mi-rating-table",
+                    class_="table table-sm table-hover mi-rating-table mi-sortable-table",
                 ),
                 class_="mi-rating-table-wrap",
                 style="max-height: 320px; margin-bottom: 16px;",
@@ -360,27 +390,36 @@ def register_analyst_handlers(
                     ui.tags.td(
                         ui.div(ph["company_name"], style="font-weight: 600; color: #002855;"),
                         ui.div(ph["isin"] or "ohne ISIN", style="font-family: monospace; font-size: 11px; color: #64748B;"),
+                        **{"data-sort": ph["company_name"]},
                     ),
-                    ui.tags.td(_rating_badge(ph["rating"])),
-                    ui.tags.td(ph["trigger"]),
+                    ui.tags.td(
+                        _rating_badge(ph["rating"]),
+                        **{"data-sort": _num_sort(ph["rating_score"])},
+                    ),
+                    ui.tags.td(ph["trigger"], **{"data-sort": ph["trigger"]}),
                     ui.tags.td(
                         f"{ph['eval_start_date'].isoformat()} → {ph['eval_end_date'].isoformat()}",
                         ui.div(
                             f"{ph['duration_days']} T · {ph['observations_count']}× · {'Aktiv' if ph['is_active'] else 'Beendet'}",
                             style="font-size: 11px; color: #64748B;",
                         ),
+                        **{"data-sort": ph["eval_start_date"].isoformat()},
                     ),
-                    ui.tags.td(_pct_span(ph["phase_return_pct"])),
+                    ui.tags.td(_pct_span(ph["phase_return_pct"]), **{"data-sort": _num_sort(ph["phase_return_pct"])}),
                     ui.tags.td(
                         _pct_span(ph["rolling_return_avg_pct"]),
                         ui.div(f"({ph['rolling_windows_count']} Fenster)", style="font-size: 11px; color: #64748B;")
                         if ph["rolling_windows_count"] > 0
                         else ui.div(),
+                        **{"data-sort": _num_sort(ph["rolling_return_avg_pct"])},
                     ),
-                    ui.tags.td(_pct_span(ph["max_drawdown_pct"])),
+                    ui.tags.td(_pct_span(ph["max_drawdown_pct"]), **{"data-sort": _num_sort(ph["max_drawdown_pct"])}),
                     class_=p_cls,
                     title="Klicken für Kurschart mit Rating-Phasen",
                     onclick=(
+                        "var tbody=this.parentElement;"
+                        "if(tbody){tbody.querySelectorAll('tr.is-selected-row').forEach(function(x){x.classList.remove('is-selected-row');});}"
+                        "this.classList.add('is-selected-row');"
                         "if(window.Shiny&&window.Shiny.setInputValue)"
                         f"{{var p={pick_comp};p.ts=Date.now();window.Shiny.setInputValue('analyst_pick_company',p,{{priority:'event'}});}}"
                     ),
@@ -392,29 +431,33 @@ def register_analyst_handlers(
             pick_comp = json.dumps({"key": ev["company_key"], "ts": 0})
             event_rows.append(
                 ui.tags.tr(
-                    ui.tags.td(ev["event_date"].isoformat()),
+                    ui.tags.td(ev["event_date"].isoformat(), **{"data-sort": ev["event_date"].isoformat()}),
                     ui.tags.td(
                         ui.div(ev["company_name"], style="font-weight: 600; color: #002855;"),
                         ui.div(ev["isin"] or "ohne ISIN", style="font-family: monospace; font-size: 11px; color: #64748B;"),
+                        **{"data-sort": ev["company_name"]},
                     ),
-                    ui.tags.td(f"{ev['from_rating']} → {ev['to_rating']}"),
-                    ui.tags.td(ev["direction"]),
-                    ui.tags.td(_pct_span(ev["return_1m_pct"])),
-                    ui.tags.td(_pct_span(ev["return_3m_pct"])),
-                    ui.tags.td(_pct_span(ev["return_6m_pct"])),
-                    ui.tags.td(_pct_span(ev["return_12m_pct"])),
-                    ui.tags.td(_pct_span(ev["return_since_change_pct"])),
+                    ui.tags.td(
+                        f"{ev['from_rating']} → {ev['to_rating']}",
+                        **{"data-sort": f"{ev['from_rating']} -> {ev['to_rating']}"},
+                    ),
+                    ui.tags.td(ev["direction"], **{"data-sort": ev["direction"]}),
+                    ui.tags.td(_pct_span(ev["return_1m_pct"]), **{"data-sort": _num_sort(ev["return_1m_pct"])}),
+                    ui.tags.td(_pct_span(ev["return_3m_pct"]), **{"data-sort": _num_sort(ev["return_3m_pct"])}),
+                    ui.tags.td(_pct_span(ev["return_6m_pct"]), **{"data-sort": _num_sort(ev["return_6m_pct"])}),
+                    ui.tags.td(_pct_span(ev["return_12m_pct"]), **{"data-sort": _num_sort(ev["return_12m_pct"])}),
+                    ui.tags.td(_pct_span(ev["return_since_change_pct"]), **{"data-sort": _num_sort(ev["return_since_change_pct"])}),
                     class_="is-clickable",
                     title="Klicken für Kurschart",
                     onclick=(
+                        "var tbody=this.parentElement;"
+                        "if(tbody){tbody.querySelectorAll('tr.is-selected-row').forEach(function(x){x.classList.remove('is-selected-row');});}"
+                        "this.classList.add('is-selected-row');"
                         "if(window.Shiny&&window.Shiny.setInputValue)"
                         f"{{var p={pick_comp};p.ts=Date.now();window.Shiny.setInputValue('analyst_pick_company',p,{{priority:'event'}});}}"
                     ),
                 )
             )
-
-        # Kurschart für ausgewählten Titel
-        chart_card = _build_company_chart_card(cur_comp, phases, data["as_of_date"])
 
         return ui.div(
             ui.div(f"Deep-Dive: {cur_author}", class_="mi-rating-panel-title"),
@@ -453,17 +496,17 @@ def register_analyst_handlers(
                         ui.tags.table(
                             ui.tags.thead(
                                 ui.tags.tr(
-                                    ui.tags.th("Titel"),
-                                    ui.tags.th("Rating"),
-                                    ui.tags.th("Auslöser"),
-                                    ui.tags.th("Zeitraum"),
-                                    ui.tags.th("Phasen-Rendite"),
-                                    ui.tags.th(f"Ø Roll. {rolling_m}M"),
-                                    ui.tags.th("Max Drawdown"),
+                                    ui.tags.th("Titel", **{"data-sort-type": "text"}),
+                                    ui.tags.th("Rating", **{"data-sort-type": "num"}),
+                                    ui.tags.th("Auslöser", **{"data-sort-type": "text"}),
+                                    ui.tags.th("Zeitraum", **{"data-sort-type": "text"}),
+                                    ui.tags.th("Phasen-Rendite", **{"data-sort-type": "num"}),
+                                    ui.tags.th(f"Ø Roll. {rolling_m}M", **{"data-sort-type": "num"}),
+                                    ui.tags.th("Max Drawdown", **{"data-sort-type": "num"}),
                                 )
                             ),
                             ui.tags.tbody(*phase_rows),
-                            class_="table table-sm table-hover mi-rating-table",
+                            class_="table table-sm table-hover mi-rating-table mi-sortable-table",
                         ),
                         class_="mi-rating-table-wrap",
                         style="margin-top: 8px; max-height: 320px;",
@@ -475,15 +518,15 @@ def register_analyst_handlers(
                         ui.tags.table(
                             ui.tags.thead(
                                 ui.tags.tr(
-                                    ui.tags.th("Datum"),
-                                    ui.tags.th("Titel"),
-                                    ui.tags.th("Wechsel"),
-                                    ui.tags.th("Richtung"),
-                                    ui.tags.th("+1M"),
-                                    ui.tags.th("+3M"),
-                                    ui.tags.th("+6M"),
-                                    ui.tags.th("+12M"),
-                                    ui.tags.th("Seit Wechsel"),
+                                    ui.tags.th("Datum", **{"data-sort-type": "text"}),
+                                    ui.tags.th("Titel", **{"data-sort-type": "text"}),
+                                    ui.tags.th("Wechsel", **{"data-sort-type": "text"}),
+                                    ui.tags.th("Richtung", **{"data-sort-type": "text"}),
+                                    ui.tags.th("+1M", **{"data-sort-type": "num"}),
+                                    ui.tags.th("+3M", **{"data-sort-type": "num"}),
+                                    ui.tags.th("+6M", **{"data-sort-type": "num"}),
+                                    ui.tags.th("+12M", **{"data-sort-type": "num"}),
+                                    ui.tags.th("Seit Wechsel", **{"data-sort-type": "num"}),
                                 )
                             ),
                             ui.tags.tbody(*event_rows)
@@ -497,15 +540,37 @@ def register_analyst_handlers(
                                     )
                                 )
                             ),
-                            class_="table table-sm table-hover mi-rating-table",
+                            class_="table table-sm table-hover mi-rating-table mi-sortable-table",
                         ),
                         class_="mi-rating-table-wrap",
                         style="margin-top: 8px; max-height: 320px;",
                     ),
                 ),
             ),
-            chart_card,
+            ui.output_ui("analyst_company_chart_view"),
         )
+
+    @output
+    @render.ui
+    def analyst_company_chart_view() -> ui.Tag:
+        data = eval_data()
+        rows = filtered_scorecard()
+        if not rows:
+            return ui.div()
+        cur_author = selected_author.get()
+        valid = {r["author"] for r in rows}
+        if cur_author not in valid:
+            cur_author = rows[0]["author"]
+        detail = data["analyst_details"].get(cur_author)
+        if not detail:
+            return ui.div()
+        phases = detail["phases"]
+        events = detail["events"]
+        cur_comp = selected_company_key.get()
+        valid_comps = {p["company_key"] for p in phases} | {e["company_key"] for e in events}
+        if cur_comp not in valid_comps:
+            cur_comp = phases[0]["company_key"] if phases else (events[0]["company_key"] if events else "")
+        return _build_company_chart_card(cur_comp, phases, data["as_of_date"])
 
     @render.download(filename=lambda: f"analysten_scorecard_{eval_data()['as_of_date']}.csv")
     def download_analyst_scorecard_csv():

@@ -129,7 +129,7 @@ def dashboard_ui() -> ui.Tag:
                     ),
                 ),
                 ui.nav_panel(
-                    "Analysten-Evaluation",
+                    "Admin",
                     ui.div(
                         ui.output_ui("analyst_gate_view"),
                         style="padding-top: 12px;",
