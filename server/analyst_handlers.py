@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import math
 from typing import Any
 
 from shiny import Inputs, Outputs, Session, reactive, render, ui
 
+from config import get_analyst_dashboard_password
 from services.analyst_evaluation import (
     build_analyst_evaluation_data,
     export_analyst_phases_csv,
@@ -16,6 +18,7 @@ from services.analyst_evaluation import (
     render_rolling_changes_svg,
 )
 from services.rating_tracker import query_company_rating_observations, render_rating_phase_chart_svg
+from ui.analyst_dashboard import analyst_dashboard_panel_ui
 
 
 def _fmt_pct(val: float | None, *, signed: bool = True) -> str:
@@ -53,12 +56,83 @@ def _pct_span(val: float | None) -> ui.Tag:
     return ui.span(f"{val:+.1f}%", style=f"font-weight: 600; color: {color};")
 
 
-def register_analyst_handlers(input: Inputs, output: Outputs, session: Session) -> None:
+def register_analyst_handlers(
+    input: Inputs,
+    output: Outputs,
+    session: Session,
+    *,
+    require_password: bool = False,
+) -> None:
+    unlocked = reactive.Value(not require_password)
+    auth_error = reactive.Value("")
     selected_author = reactive.Value("")
     selected_company_key = reactive.Value("")
 
+    @reactive.Effect
+    @reactive.event(input.analyst_unlock_btn)
+    def _on_unlock() -> None:
+        entered = str(input.analyst_unlock_password() or "").strip()
+        expected = get_analyst_dashboard_password()
+        if expected and hmac.compare_digest(entered, expected):
+            unlocked.set(True)
+            auth_error.set("")
+        else:
+            auth_error.set("Passwort ist nicht korrekt.")
+
+    @reactive.Effect
+    @reactive.event(input.analyst_lock_btn)
+    def _on_lock() -> None:
+        if require_password:
+            unlocked.set(False)
+            auth_error.set("")
+
+    @output
+    @render.ui
+    def analyst_gate_view() -> ui.Tag:
+        if unlocked.get():
+            return analyst_dashboard_panel_ui(show_lock_button=require_password)
+        err = auth_error.get()
+        return ui.div(
+            ui.div(
+                ui.h4("Geschützter Bereich — Teamleitung", class_="mi-section-heading"),
+                ui.p(
+                    "Bitte Passwort eingeben, um das Analysten-Evaluations-Dashboard freizuschalten.",
+                    style="font-size: 13px; color: #5A687C; margin-bottom: 12px;",
+                ),
+                ui.input_password(
+                    "analyst_unlock_password",
+                    "Passwort",
+                    placeholder="Passwort eingeben…",
+                    width="100%",
+                ),
+                ui.div(err, style="color: #B91C1C; font-size: 12.5px; margin: 6px 0;")
+                if err
+                else ui.div(),
+                ui.div(
+                    ui.input_action_button(
+                        "analyst_unlock_btn",
+                        "Freischalten",
+                        class_="btn btn-primary btn-sm",
+                    ),
+                    style="margin-top: 10px;",
+                ),
+                class_="mi-map-card",
+                style="max-width: 420px; margin: 24px auto;",
+            )
+        )
+
     @reactive.Calc
     def eval_data() -> dict[str, Any]:
+        if not unlocked.get():
+            return {
+                "as_of_date": "",
+                "lookback_months": 0,
+                "rolling_perf_months": 6,
+                "scorecard": [],
+                "team_medians": {"perf_by_rating": {}},
+                "analyst_details": {},
+                "quality": {"total_observations": 0, "missing_author_count": 0},
+            }
         raw_dt = input.analyst_as_of_date()
         as_of = raw_dt.isoformat() if hasattr(raw_dt, "isoformat") else str(raw_dt or "").strip()
         try:

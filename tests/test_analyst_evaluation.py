@@ -177,3 +177,13 @@ def test_analyst_app_imports_cleanly() -> None:
     import analyst_app
 
     assert analyst_app.app is not None
+
+
+def test_main_app_and_password_config(monkeypatch) -> None:
+    import app
+    from config import get_analyst_dashboard_password
+
+    assert app.app is not None
+    assert get_analyst_dashboard_password() == "lukb-teamlead"
+    monkeypatch.setenv("ANALYST_DASHBOARD_PASSWORD", "geheim123")
+    assert get_analyst_dashboard_password() == "geheim123"

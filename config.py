@@ -106,3 +106,8 @@ def is_mssql_configured() -> bool:
     if explicit:
         return "mssql" in explicit
     return bool(os.getenv("MSSQL_SERVER", "").strip())
+
+
+def get_analyst_dashboard_password() -> str:
+    """Passwort für den geschützten Tab «Analysten-Evaluation» (per Env-Var überschreibbar)."""
+    return os.getenv("ANALYST_DASHBOARD_PASSWORD", "lukb-teamlead").strip()
