@@ -162,3 +162,17 @@ def test_compute_rating_phases_and_render_svg() -> None:
     assert svg_unrated is not None
     assert "Rating unbekannt" in svg_unrated
     assert "<polyline" in svg_unrated
+
+
+def test_rating_sort_score_and_change_direction() -> None:
+    from services.rating_tracker import classify_rating_change, rating_sort_score
+
+    assert rating_sort_score("favorisiert") > rating_sort_score("gut")
+    assert rating_sort_score("gut") > rating_sort_score("neutral")
+    assert rating_sort_score("neutral") > rating_sort_score("schwach")
+    assert rating_sort_score("") == -1
+
+    assert classify_rating_change("gut", "favorisiert") == "up"
+    assert classify_rating_change("gut", "neutral") == "down"
+    assert classify_rating_change("gut", "gut") == ""
+    assert classify_rating_change("", "gut") == ""

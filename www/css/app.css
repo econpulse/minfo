@@ -734,6 +734,18 @@ mark.mi-hl {
   border: 1px solid #FDE047;
 }
 
+.mi-change-pill.is-up {
+  background: #DCFCE7;
+  color: #166534;
+  border-color: #86EFAC;
+}
+
+.mi-change-pill.is-down {
+  background: #FEE2E2;
+  color: #991B1B;
+  border-color: #FCA5A5;
+}
+
 .mi-rating-chart-card {
   background: #FFFFFF;
   border: 1px solid var(--lukb-border, #CBD5E1);

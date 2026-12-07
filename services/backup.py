@@ -15,6 +15,12 @@ from typing import Literal
 
 from config import ASSETS_DIR, IMPORTS_DIR
 from schemas.morgeninfo import MorgeninfoDocument
+from services.author_mapping import (
+    AuthorMappingEntry,
+    _author_mapping_file_path,
+    load_author_mappings,
+    save_author_mappings,
+)
 from services.company_mapping import _mapping_file_path, load_mappings, save_mappings, CompanyMappingEntry
 from services.renderer import invalidate_assets_cache
 from services.search_index import sync_index
@@ -67,6 +73,10 @@ def export_backup_zip(
         if mapping_file.exists():
             zf.write(mapping_file, arcname="company_mappings.json")
 
+        author_mapping_file = _author_mapping_file_path(target_imports)
+        if author_mapping_file.exists():
+            zf.write(author_mapping_file, arcname="author_mappings.json")
+
     return buf.getvalue()
 
 
@@ -110,6 +120,7 @@ def import_backup_zip(
         staged_macros: list[tuple[Path, bytes]] = []
         staged_logos: list[tuple[Path, bytes]] = []
         staged_mappings: list[CompanyMappingEntry] | None = None
+        staged_author_mappings: list[AuthorMappingEntry] | None = None
         skipped = 0
 
         for info in infos:
@@ -122,6 +133,15 @@ def import_backup_zip(
                     raw_m = json.loads(zf.read(info).decode("utf-8"))
                     if isinstance(raw_m, list):
                         staged_mappings = [CompanyMappingEntry.model_validate(item) for item in raw_m]
+                except Exception:
+                    skipped += 1
+                continue
+
+            if name == "author_mappings.json":
+                try:
+                    raw_am = json.loads(zf.read(info).decode("utf-8"))
+                    if isinstance(raw_am, list):
+                        staged_author_mappings = [AuthorMappingEntry.model_validate(item) for item in raw_am]
                 except Exception:
                     skipped += 1
                 continue
@@ -182,6 +202,15 @@ def import_backup_zip(
                 for m in staged_mappings:
                     existing_maps[m.id] = m
                 save_mappings(list(existing_maps.values()), base_dir=target_imports)
+
+        if staged_author_mappings is not None:
+            if mode == "replace":
+                save_author_mappings(staged_author_mappings, base_dir=target_imports)
+            else:
+                existing_amaps = {m.id: m for m in load_author_mappings(base_dir=target_imports)}
+                for m in staged_author_mappings:
+                    existing_amaps[m.id] = m
+                save_author_mappings(list(existing_amaps.values()), base_dir=target_imports)
 
     sync_index(target_imports, force=True)
     invalidate_assets_cache()

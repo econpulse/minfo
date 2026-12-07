@@ -22,6 +22,38 @@ from services.company_mapping import get_linked_isins
 from services.search_index import _DB_LOCK, _connect, sync_index
 
 
+def rating_sort_score(rating: str) -> int:
+    """Ordnet einem LUKB-Rating einen Sortier-Score zu (favorisiert=4 .. schwach=1, leer=-1)."""
+    low = (rating or "").strip().lower()
+    if not low:
+        return -1
+    if "favor" in low:
+        return 4
+    if low == "gut":
+        return 3
+    if low in ("neutral", "halten"):
+        return 2
+    if low in ("schwach", "unattraktiv", "reduzieren", "verkaufen"):
+        return 1
+    return 0
+
+
+def classify_rating_change(previous_rating: str, new_rating: str) -> str:
+    """Klassifiziert einen Rating-Wechsel als `'up'`, `'down'`, `'other'` oder `''`."""
+    prev_clean = (previous_rating or "").strip()
+    new_clean = (new_rating or "").strip()
+    if not prev_clean or not new_clean or prev_clean.lower() == new_clean.lower():
+        return ""
+    prev_score = rating_sort_score(prev_clean)
+    new_score = rating_sort_score(new_clean)
+    if prev_score >= 1 and new_score >= 1:
+        if new_score > prev_score:
+            return "up"
+        if new_score < prev_score:
+            return "down"
+    return "other"
+
+
 def query_company_rating_observations(
     as_of_date: str | None = None,
     *,
@@ -118,6 +150,7 @@ def build_rating_dashboard_data(
                     **obs,
                     "previous_rating": prev_r if is_change else "",
                     "is_change": is_change,
+                    "change_direction": classify_rating_change(prev_r, r_val) if is_change else "",
                 }
             )
 
@@ -135,8 +168,10 @@ def build_rating_dashboard_data(
                 "company_name": latest_rated["company_name"] or latest["company_name"],
                 "isin": latest_rated["isin"] or latest["isin"],
                 "current_rating": current_rating,
+                "rating_score": rating_sort_score(current_rating),
                 "previous_rating": previous_rating,
                 "changed": bool(previous_rating),
+                "change_direction": classify_rating_change(previous_rating, current_rating) if previous_rating else "",
                 "last_change_date": last_change_date,
                 "rating_date": latest_rated["publication_date"],
                 "price": latest["price"] or latest_rated["price"],

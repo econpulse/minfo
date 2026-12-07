@@ -90,17 +90,32 @@ def dashboard_ui() -> ui.Tag:
                                 ),
                                 ui.input_text(
                                     "rating_search",
-                                    "Titel / ISIN suchen",
-                                    placeholder="Name oder ISIN…",
-                                    width="220px",
+                                    "Titel / ISIN / Analyst",
+                                    placeholder="Name, ISIN oder Analyst…",
+                                    width="210px",
                                 ),
-                                ui.div(
-                                    ui.input_checkbox(
-                                        "rating_only_changes",
-                                        "Nur Rating-Wechsel",
-                                        value=False,
-                                    ),
-                                    style="padding-top: 26px;",
+                                ui.input_select(
+                                    "rating_change_window",
+                                    "Wechsel-Filter",
+                                    choices={
+                                        "all": "Alle Titel",
+                                        "any": "Alle mit Wechsel",
+                                        "30": "Wechsel ≤ 30 Tage",
+                                        "90": "Wechsel ≤ 90 Tage",
+                                        "365": "Wechsel ≤ 365 Tage",
+                                    },
+                                    selected="all",
+                                    width="175px",
+                                ),
+                                ui.input_select(
+                                    "rating_view_mode",
+                                    "Ansicht",
+                                    choices={
+                                        "snapshots": "Stand je Titel",
+                                        "changes": "Letzte Wechsel",
+                                    },
+                                    selected="snapshots",
+                                    width="160px",
                                 ),
                                 class_="mi-rating-controls",
                             ),
@@ -138,61 +153,116 @@ def dashboard_ui() -> ui.Tag:
                 ui.nav_panel(
                     "Mapping",
                     ui.div(
-                        ui.h4("Unternehmens- & ISIN-Mapping", class_="mi-section-heading"),
-                        ui.p(
-                            "Verknüpft unterschiedliche ISINs (z. B. nach Aktiensplit) oder historische "
-                            "Namensänderungen auf ein einheitliches Unternehmen für Ratings, Filter, Autoren-Vorschläge und Charts.",
-                            style="font-size: 13px; color: #5A687C; margin-bottom: 12px;",
+                        ui.navset_pill(
+                            ui.nav_panel(
+                                "Unternehmen & ISIN",
+                                ui.div(
+                                    ui.h4("Unternehmens- & ISIN-Mapping", class_="mi-section-heading"),
+                                    ui.p(
+                                        "Verknüpft unterschiedliche ISINs (z. B. nach Aktiensplit) oder historische "
+                                        "Namensänderungen auf ein einheitliches Unternehmen für Ratings, Filter, Autoren-Vorschläge und Charts.",
+                                        style="font-size: 13px; color: #5A687C; margin-bottom: 12px;",
+                                    ),
+                                    ui.div(
+                                        ui.div(
+                                            ui.input_text(
+                                                "map_canonical_name",
+                                                "Kanonischer Name *",
+                                                placeholder="z. B. Holcim Ltd",
+                                                width="100%",
+                                            ),
+                                            ui.input_text(
+                                                "map_primary_isin",
+                                                "Primäre ISIN",
+                                                placeholder="z. B. CH0012214059",
+                                                width="100%",
+                                            ),
+                                            class_="mi-map-row-2col",
+                                        ),
+                                        ui.div(
+                                            ui.input_text(
+                                                "map_isins",
+                                                "Verknüpfte ISINs (kommagetrennt)",
+                                                placeholder="z. B. CH0012214059, CH9999999999",
+                                                width="100%",
+                                            ),
+                                            ui.input_text(
+                                                "map_aliases",
+                                                "Namens-Aliase (kommagetrennt)",
+                                                placeholder="z. B. LafargeHolcim, Holcim AG",
+                                                width="100%",
+                                            ),
+                                            ui.input_text(
+                                                "map_note",
+                                                "Notiz (optional)",
+                                                placeholder="z. B. Aktiensplit / Umbenennung",
+                                                width="100%",
+                                            ),
+                                            class_="mi-map-row-3col",
+                                        ),
+                                        ui.div(
+                                            ui.input_action_button(
+                                                "save_company_mapping",
+                                                "Mapping speichern & Index aktualisieren",
+                                                class_="btn btn-primary btn-sm",
+                                            ),
+                                            class_="mi-map-actions",
+                                        ),
+                                        class_="mi-map-card",
+                                    ),
+                                    ui.output_ui("mapping_candidates_list"),
+                                    ui.output_ui("company_mappings_list"),
+                                    style="padding-top: 12px;",
+                                ),
+                            ),
+                            ui.nav_panel(
+                                "Autoren (Typos & Schreibweisen)",
+                                ui.div(
+                                    ui.h4("Autoren-Mapping", class_="mi-section-heading"),
+                                    ui.p(
+                                        "Führt unterschiedliche Schreibweisen, Initialen-Varianten oder Typos bei Autorennamen "
+                                        "auf einen gemeinsamen kanonischen Namen für Filter, Ratings und Analysten-Evaluation zusammen.",
+                                        style="font-size: 13px; color: #5A687C; margin-bottom: 12px;",
+                                    ),
+                                    ui.div(
+                                        ui.div(
+                                            ui.input_text(
+                                                "author_map_canonical_name",
+                                                "Kanonischer Autorenname *",
+                                                placeholder="z. B. Max Müller",
+                                                width="100%",
+                                            ),
+                                            ui.input_text(
+                                                "author_map_note",
+                                                "Notiz (optional)",
+                                                placeholder="z. B. Typo / Initialen-Variante",
+                                                width="100%",
+                                            ),
+                                            class_="mi-map-row-2col",
+                                        ),
+                                        ui.input_text(
+                                            "author_map_aliases",
+                                            "Schreibweisen / Aliase (kommagetrennt) *",
+                                            placeholder="z. B. M. Müller, Max Mueller, Max MülIer",
+                                            width="100%",
+                                        ),
+                                        ui.div(
+                                            ui.input_action_button(
+                                                "save_author_mapping",
+                                                "Autoren-Mapping speichern & Index aktualisieren",
+                                                class_="btn btn-primary btn-sm",
+                                            ),
+                                            class_="mi-map-actions",
+                                        ),
+                                        class_="mi-map-card",
+                                    ),
+                                    ui.output_ui("author_mapping_candidates_list"),
+                                    ui.output_ui("author_mappings_list"),
+                                    style="padding-top: 12px;",
+                                ),
+                            ),
+                            id="mapping_subtabs",
                         ),
-                        ui.div(
-                            ui.div(
-                                ui.input_text(
-                                    "map_canonical_name",
-                                    "Kanonischer Name *",
-                                    placeholder="z. B. Holcim Ltd",
-                                    width="100%",
-                                ),
-                                ui.input_text(
-                                    "map_primary_isin",
-                                    "Primäre ISIN",
-                                    placeholder="z. B. CH0012214059",
-                                    width="100%",
-                                ),
-                                class_="mi-map-row-2col",
-                            ),
-                            ui.div(
-                                ui.input_text(
-                                    "map_isins",
-                                    "Verknüpfte ISINs (kommagetrennt)",
-                                    placeholder="z. B. CH0012214059, CH9999999999",
-                                    width="100%",
-                                ),
-                                ui.input_text(
-                                    "map_aliases",
-                                    "Namens-Aliase (kommagetrennt)",
-                                    placeholder="z. B. LafargeHolcim, Holcim AG",
-                                    width="100%",
-                                ),
-                                ui.input_text(
-                                    "map_note",
-                                    "Notiz (optional)",
-                                    placeholder="z. B. Aktiensplit / Umbenennung",
-                                    width="100%",
-                                ),
-                                class_="mi-map-row-3col",
-                            ),
-                            ui.div(
-                                ui.input_action_button(
-                                    "save_company_mapping",
-                                    "Mapping speichern & Index aktualisieren",
-                                    class_="btn btn-primary btn-sm",
-                                ),
-                                class_="mi-map-actions",
-                            ),
-                            class_="mi-map-card",
-                        ),
-                        ui.output_ui("mapping_candidates_list"),
-                        ui.output_ui("company_mappings_list"),
                         style="padding-top: 12px;",
                     ),
                 ),

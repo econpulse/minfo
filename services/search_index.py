@@ -16,6 +16,11 @@ from typing import Any
 
 from config import DATA_DIR, IMPORTS_DIR
 from schemas.morgeninfo import MorgeninfoDocument
+from services.author_mapping import (
+    AuthorMappingEntry,
+    load_author_mappings,
+    resolve_canonical_author,
+)
 from services.company_mapping import (
     CompanyMappingEntry,
     load_mappings,
@@ -100,6 +105,7 @@ def _upsert_doc_rows(
     doc: MorgeninfoDocument,
     mtime_ns: int,
     mappings: list[CompanyMappingEntry] | None = None,
+    author_mappings: list[AuthorMappingEntry] | None = None,
 ) -> None:
     src = doc.source
     conn.execute(
@@ -144,9 +150,10 @@ def _upsert_doc_rows(
         comp_key, canon_name, prim_isin = resolve_canonical_company(
             isin, name, mappings=mappings
         )
-        author = (comp.author or "").strip()
+        raw_author = (comp.author or "").strip()
+        author = resolve_canonical_author(raw_author, mappings=author_mappings)
         searchable = " ".join(
-            [name, canon_name, isin, prim_isin, comp.rating, comp.headline, author, comp.full_text]
+            [name, canon_name, isin, prim_isin, comp.rating, comp.headline, raw_author, author, comp.full_text]
         ).strip()
         meta_rows.append(
             (
@@ -171,8 +178,9 @@ def _upsert_doc_rows(
         if not macro.author:
             macro.author = extract_author_from_paragraphs(macro.paragraphs)
         uid = f"{doc.id}:macro:{macro.order}:{macro.id}"
-        author = (macro.author or "").strip()
-        searchable = " ".join([macro.headline, author, macro.full_text]).strip()
+        raw_author = (macro.author or "").strip()
+        author = resolve_canonical_author(raw_author, mappings=author_mappings)
+        searchable = " ".join([macro.headline, raw_author, author, macro.full_text]).strip()
         meta_rows.append(
             (
                 uid,
@@ -212,11 +220,18 @@ def _upsert_doc_rows(
 def upsert_doc_in_index(doc: MorgeninfoDocument, mtime_ns: int, base_dir: Path | None = None) -> None:
     db_path = _index_db_path(base_dir)
     mappings = load_mappings(base_dir=base_dir)
+    author_mappings = load_author_mappings(base_dir=base_dir)
     with _DB_LOCK:
         conn = _connect(db_path)
         try:
             with conn:
-                _upsert_doc_rows(conn, doc, mtime_ns, mappings=mappings)
+                _upsert_doc_rows(
+                    conn,
+                    doc,
+                    mtime_ns,
+                    mappings=mappings,
+                    author_mappings=author_mappings,
+                )
             _LAST_SYNC_TS[str(db_path)] = time.monotonic()
         finally:
             conn.close()
@@ -272,6 +287,7 @@ def sync_index(base_dir: Path | None = None, *, force: bool = False) -> Path:
 
             if removed_ids or changed_files:
                 mappings = load_mappings(base_dir=target_dir)
+                author_mappings = load_author_mappings(base_dir=target_dir)
                 with conn:
                     for doc_id in removed_ids:
                         conn.execute("DELETE FROM docs_meta WHERE doc_id = ?", (doc_id,))
@@ -281,7 +297,13 @@ def sync_index(base_dir: Path | None = None, *, force: bool = False) -> Path:
                         try:
                             raw_text = jf.read_text(encoding="utf-8")
                             doc = MorgeninfoDocument.model_validate_json(raw_text)
-                            _upsert_doc_rows(conn, doc, mtime_ns, mappings=mappings)
+                            _upsert_doc_rows(
+                                conn,
+                                doc,
+                                mtime_ns,
+                                mappings=mappings,
+                                author_mappings=author_mappings,
+                            )
                         except Exception:
                             continue
 
@@ -337,6 +359,55 @@ def reapply_company_mappings_in_index(base_dir: Path | None = None) -> int:
                         """
                         UPDATE blocks_meta
                         SET company_key = ?, company_name = ?, isin = ?
+                        WHERE block_uid = ?
+                        """,
+                        updates,
+                    )
+            _LAST_SYNC_TS[str(db_path)] = time.monotonic()
+            return len(updates)
+        finally:
+            conn.close()
+
+
+def reapply_author_mappings_in_index(base_dir: Path | None = None) -> int:
+    """
+    Aktualisiert `author` und `author_lower` für alle Blöcke direkt in `blocks_meta`
+    anhand von `author_mappings.json` ohne Disk-Reads oder FTS5-Rebuild.
+    """
+    target_dir = _resolve_imports_dir(base_dir)
+    db_path = sync_index(target_dir)
+    author_mappings = load_author_mappings(base_dir=target_dir)
+
+    with _DB_LOCK:
+        conn = _connect(db_path)
+        try:
+            rows = conn.execute(
+                """
+                SELECT block_uid, author, block_json
+                FROM blocks_meta
+                """
+            ).fetchall()
+
+            updates: list[tuple[str, str, str]] = []
+            for r in rows:
+                raw_author = ""
+                try:
+                    payload = json.loads(r["block_json"])
+                    raw_author = str(payload.get("author") or "").strip()
+                except Exception:
+                    raw_author = ""
+                if not raw_author:
+                    raw_author = str(r["author"] or "").strip()
+                new_author = resolve_canonical_author(raw_author, mappings=author_mappings)
+                if new_author != str(r["author"] or ""):
+                    updates.append((new_author, new_author.lower(), str(r["block_uid"])))
+
+            if updates:
+                with conn:
+                    conn.executemany(
+                        """
+                        UPDATE blocks_meta
+                        SET author = ?, author_lower = ?
                         WHERE block_uid = ?
                         """,
                         updates,

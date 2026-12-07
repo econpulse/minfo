@@ -20,6 +20,12 @@ from services.author_backfill import (
     assign_authors_in_imports,
     get_missing_authors_overview,
 )
+from services.author_mapping import (
+    delete_author_mapping,
+    find_author_mapping_candidates,
+    load_author_mappings,
+    upsert_author_mapping,
+)
 from services.backup import export_backup_zip, import_backup_zip
 from services.company_mapping import (
     delete_mapping,
@@ -47,7 +53,10 @@ from services.renderer import (
     compile_morgeninfo_svg,
     invalidate_assets_cache,
 )
-from services.search_index import reapply_company_mappings_in_index
+from services.search_index import (
+    reapply_author_mappings_in_index,
+    reapply_company_mappings_in_index,
+)
 from services.storage import list_imports, load_import, save_import
 
 logger = logging.getLogger("lukb_morgeninfo.import_handlers")
@@ -1044,14 +1053,20 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         except Exception:
             search_q = ""
         try:
-            only_changes = bool(input.rating_only_changes())
+            change_window = str(input.rating_change_window() or "all").strip()
         except Exception:
-            only_changes = False
+            change_window = "all"
+        try:
+            view_mode = str(input.rating_view_mode() or "snapshots").strip()
+        except Exception:
+            view_mode = "snapshots"
 
         data = build_rating_dashboard_data(as_of_date=as_of or None)
         snapshots = data["snapshots"]
         history = data["history"]
         summary = data["summary"]
+        ref_dt = parse_flexible_date(as_of) or date.today()
+        window_days = int(change_window) if change_window.isdigit() else None
 
         def _matches_search(row: dict) -> bool:
             if not search_q:
@@ -1060,6 +1075,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 [
                     str(row.get("company_name") or ""),
                     str(row.get("isin") or ""),
+                    str(row.get("author") or ""),
                     str(row.get("current_rating") or row.get("rating") or ""),
                     str(row.get("previous_rating") or ""),
                 ]
@@ -1073,14 +1089,30 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 return not (rating_val or "").strip()
             return (rating_val or "").strip().lower() == active_pill.lower()
 
+        def _within_change_window(date_str: str) -> bool:
+            if window_days is None:
+                return True
+            dt = parse_flexible_date(date_str)
+            if dt is None:
+                return False
+            return (ref_dt - dt).days <= window_days
+
         filtered_snaps = [
             s
             for s in snapshots
             if _matches_search(s)
             and _matches_pill(s["current_rating"])
-            and (not only_changes or s["changed"])
+            and (change_window == "all" or (s["changed"] and _within_change_window(s["last_change_date"])))
         ]
-        return as_of, active_pill, snapshots, history, summary, filtered_snaps
+        filtered_changes = [
+            h
+            for h in history
+            if h["is_change"]
+            and _matches_search(h)
+            and _matches_pill(h["rating"])
+            and _within_change_window(h["publication_date"])
+        ]
+        return as_of, active_pill, snapshots, history, summary, filtered_snaps, filtered_changes, view_mode
 
     def _rating_badge(rating: str) -> ui.Tag:
         low = (rating or "").strip().lower()
@@ -1095,10 +1127,25 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             cls += " is-weak"
         return ui.span(rating or "—", class_=cls)
 
+    def _change_pill(prev_rating: str, new_rating: str, direction: str) -> ui.Tag:
+        cls = "mi-change-pill"
+        arrow = ""
+        if direction == "up":
+            cls += " is-up"
+            arrow = "↑ "
+        elif direction == "down":
+            cls += " is-down"
+            arrow = "↓ "
+        return ui.span(f"{arrow}{prev_rating} → {new_rating}", class_=cls)
+
+    def _date_sort_num(date_str: str) -> str:
+        clean = (date_str or "").strip().replace("-", "")
+        return clean if clean.isdigit() else ""
+
     @output
     @render.ui
     def ratings_kpi_view() -> ui.Tag:
-        _, active_pill, snapshots, _, summary, _ = _rating_filter_context()
+        _, active_pill, snapshots, _, summary, _, _, _ = _rating_filter_context()
         if not snapshots:
             return ui.div()
 
@@ -1143,7 +1190,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     @output
     @render.ui
     def ratings_master_view() -> ui.Tag:
-        as_of, _, snapshots, _, _, filtered_snaps = _rating_filter_context()
+        as_of, _, snapshots, _, _, filtered_snaps, filtered_changes, view_mode = _rating_filter_context()
         if not snapshots:
             return ui.p(
                 "Keine Unternehmens-Ratings bis zum gewählten Stichtag vorhanden.",
@@ -1152,6 +1199,76 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
 
         with reactive.isolate():
             selected_comp = selected_rating_company.get()
+
+        if view_mode == "changes":
+            valid_keys = {h["company_key"] for h in filtered_changes}
+            if filtered_changes and selected_comp not in valid_keys:
+                selected_comp = filtered_changes[0]["company_key"]
+            elif not filtered_changes:
+                selected_comp = ""
+
+            change_rows = []
+            for h in filtered_changes:
+                pick_payload = json.dumps({"key": h["company_key"], "ts": 0})
+                row_cls = "is-clickable is-selected-row" if h["company_key"] == selected_comp else "is-clickable"
+                change_rows.append(
+                    ui.tags.tr(
+                        ui.tags.td(
+                            h["publication_date"] or "—",
+                            style="white-space: nowrap; font-size: 12px;",
+                            **{"data-sort": _date_sort_num(h["publication_date"])},
+                        ),
+                        ui.tags.td(
+                            ui.div(h["company_name"], style="font-weight: 600; color: #002855;"),
+                            ui.div(h["isin"] or "ohne ISIN", style="font-family: monospace; font-size: 11px; color: #64748B;"),
+                            **{"data-sort": h["company_name"]},
+                        ),
+                        ui.tags.td(
+                            _change_pill(h["previous_rating"], h["rating"], h.get("change_direction", "")),
+                            **{"data-sort": f"{h['previous_rating']} -> {h['rating']}"},
+                        ),
+                        ui.tags.td(
+                            h["author"] or "—",
+                            style="text-align: right; font-weight: 500;",
+                            **{"data-sort": h["author"] or ""},
+                        ),
+                        class_=row_cls,
+                        title="Klicken für Kurschart & Historie",
+                        onclick=(
+                            f"var tbody=this.parentElement;"
+                            f"if(tbody){{tbody.querySelectorAll('tr.is-selected-row').forEach(function(r){{r.classList.remove('is-selected-row');}});}}"
+                            f"this.classList.add('is-selected-row');"
+                            f"if(window.Shiny&&window.Shiny.setInputValue)"
+                            f"{{var p={pick_payload};p.ts=Date.now();window.Shiny.setInputValue('rating_pick_company',p,{{priority:'event'}});}}"
+                        ),
+                    )
+                )
+
+            return ui.div(
+                ui.div(
+                    f"Rating-Wechsel bis {as_of or 'heute'} ({len(filtered_changes)} Wechsel)",
+                    class_="mi-rating-panel-title",
+                ),
+                ui.div(
+                    ui.tags.table(
+                        ui.tags.thead(
+                            ui.tags.tr(
+                                ui.tags.th("Datum", **{"data-sort-type": "num"}),
+                                ui.tags.th("Titel", **{"data-sort-type": "text"}),
+                                ui.tags.th("Wechsel", **{"data-sort-type": "text"}),
+                                ui.tags.th("Analyst", style="text-align: right;", **{"data-sort-type": "text"}),
+                            )
+                        ),
+                        ui.tags.tbody(*change_rows),
+                        class_="table table-sm table-hover mi-rating-table mi-sortable-table",
+                    ),
+                    class_="mi-rating-table-wrap",
+                )
+                if filtered_changes
+                else ui.p("Keine Rating-Wechsel für den aktuellen Filter.", style="color: #5A687C; margin-top: 8px;"),
+                class_="mi-rating-master",
+            )
+
         valid_keys = {s["company_key"] for s in filtered_snaps}
         if filtered_snaps and selected_comp not in valid_keys:
             selected_comp = filtered_snaps[0]["company_key"]
@@ -1162,11 +1279,13 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         for s in filtered_snaps:
             if s["changed"]:
                 change_cell = ui.div(
-                    ui.span(f"{s['previous_rating']} → {s['current_rating']}", class_="mi-change-pill"),
+                    _change_pill(s["previous_rating"], s["current_rating"], s.get("change_direction", "")),
                     ui.div(s["last_change_date"], style="font-size: 11px; color: #64748B; margin-top: 2px;"),
                 )
+                change_sort = _date_sort_num(s["last_change_date"])
             else:
                 change_cell = ui.span("—", style="color: #94A3B8;")
+                change_sort = ""
             pick_payload = json.dumps({"key": s["company_key"], "ts": 0})
             row_cls = "is-clickable is-selected-row" if s["company_key"] == selected_comp else "is-clickable"
             snap_rows.append(
@@ -1174,13 +1293,26 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                     ui.tags.td(
                         ui.div(s["company_name"], style="font-weight: 600; color: #002855;"),
                         ui.div(s["isin"] or "ohne ISIN", style="font-family: monospace; font-size: 11px; color: #64748B;"),
+                        **{"data-sort": s["company_name"]},
                     ),
-                    ui.tags.td(_rating_badge(s["current_rating"])),
-                    ui.tags.td(change_cell),
                     ui.tags.td(
-                        ui.div(s["author"] or "—", style="font-weight: 500;"),
-                        ui.div(f"{s['rating_date']} · {s['observations_count']}×", style="font-size: 11px; color: #64748B;"),
+                        _rating_badge(s["current_rating"]),
+                        **{"data-sort": str(s.get("rating_score", -1))},
+                    ),
+                    ui.tags.td(
+                        change_cell,
+                        **{"data-sort": change_sort},
+                    ),
+                    ui.tags.td(
+                        s["author"] or "—",
+                        style="font-weight: 500;",
+                        **{"data-sort": s["author"] or ""},
+                    ),
+                    ui.tags.td(
+                        ui.div(s["rating_date"] or "—", style="font-weight: 500; white-space: nowrap;"),
+                        ui.div(f"{s['observations_count']}× · {s['changes_count']}W", style="font-size: 11px; color: #64748B;"),
                         style="text-align: right;",
+                        **{"data-sort": _date_sort_num(s["rating_date"])},
                     ),
                     class_=row_cls,
                     title="Klicken für Kurschart & Historie",
@@ -1203,14 +1335,15 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                 ui.tags.table(
                     ui.tags.thead(
                         ui.tags.tr(
-                            ui.tags.th("Titel"),
-                            ui.tags.th("Rating"),
-                            ui.tags.th("Letzter Wechsel"),
-                            ui.tags.th("Analyst / Stand", style="text-align: right;"),
+                            ui.tags.th("Titel", **{"data-sort-type": "text"}),
+                            ui.tags.th("Rating", **{"data-sort-type": "num"}),
+                            ui.tags.th("Letzter Wechsel", **{"data-sort-type": "num"}),
+                            ui.tags.th("Analyst", **{"data-sort-type": "text"}),
+                            ui.tags.th("Stand", style="text-align: right;", **{"data-sort-type": "num"}),
                         )
                     ),
                     ui.tags.tbody(*snap_rows),
-                    class_="table table-sm table-hover mi-rating-table",
+                    class_="table table-sm table-hover mi-rating-table mi-sortable-table",
                 ),
                 class_="mi-rating-table-wrap",
             )
@@ -1222,18 +1355,19 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
     @output
     @render.ui
     def ratings_detail_view() -> ui.Tag:
-        as_of, _, snapshots, history, _, filtered_snaps = _rating_filter_context()
+        as_of, _, snapshots, history, _, filtered_snaps, filtered_changes, view_mode = _rating_filter_context()
         if not snapshots:
             return ui.div()
 
         selected_comp = selected_rating_company.get()
-        valid_keys = {s["company_key"] for s in filtered_snaps}
-        if filtered_snaps and selected_comp not in valid_keys:
-            selected_comp = filtered_snaps[0]["company_key"]
-        elif not filtered_snaps:
+        active_list = filtered_changes if view_mode == "changes" else filtered_snaps
+        valid_keys = {s["company_key"] for s in active_list}
+        if active_list and selected_comp not in valid_keys:
+            selected_comp = active_list[0]["company_key"]
+        elif not active_list:
             selected_comp = ""
 
-        snap_match = next((s for s in filtered_snaps if s["company_key"] == selected_comp), None)
+        snap_match = next((s for s in snapshots if s["company_key"] == selected_comp), None)
         if snap_match is None:
             return ui.div(
                 ui.p("Wählen Sie links einen Titel aus, um Kursverlauf und Historie zu sehen.", style="color: #5A687C; margin: 0;"),
@@ -1263,7 +1397,7 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
         timeline_items = []
         for h in comp_hist_desc:
             badge = (
-                ui.span(f"{h['previous_rating']} → {h['rating']}", class_="mi-change-pill")
+                _change_pill(h["previous_rating"], h["rating"], h.get("change_direction", ""))
                 if h["is_change"]
                 else _rating_badge(h["rating"])
             )
@@ -1485,6 +1619,184 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
                             ui.tags.th("Primäre ISIN"),
                             ui.tags.th("Verknüpfte ISINs"),
                             ui.tags.th("Namens-Aliase"),
+                            ui.tags.th("Notiz"),
+                            ui.tags.th("", style="text-align: right;"),
+                        )
+                    ),
+                    ui.tags.tbody(*rows),
+                    class_="table table-sm table-hover mi-rating-table",
+                ),
+                class_="mi-rating-table-wrap",
+            ),
+        )
+
+    @reactive.effect
+    @reactive.event(input.save_author_mapping)
+    async def _on_save_author_mapping() -> None:
+        canon_name = str(input.author_map_canonical_name() or "").strip()
+        if not canon_name:
+            ui.notification_show("Bitte einen kanonischen Autorennamen angeben.", type="warning", duration=4)
+            return
+        aliases = [s.strip() for s in str(input.author_map_aliases() or "").split(",") if s.strip()]
+        if not aliases:
+            ui.notification_show("Bitte mindestens eine abweichende Schreibweise (Alias) angeben.", type="warning", duration=4)
+            return
+        note = str(input.author_map_note() or "").strip()
+
+        try:
+            await asyncio.to_thread(
+                upsert_author_mapping,
+                canonical_name=canon_name,
+                aliases=aliases,
+                note=note,
+            )
+            updated_rows = await asyncio.to_thread(reapply_author_mappings_in_index)
+            ui.update_text("author_map_canonical_name", value="")
+            ui.update_text("author_map_aliases", value="")
+            ui.update_text("author_map_note", value="")
+            state.imports_version.set(state.imports_version.get() + 1)
+            ui.notification_show(
+                f"Autoren-Mapping für «{canon_name}» gespeichert ({updated_rows} Blöcke aktualisiert).",
+                type="message",
+                duration=4,
+            )
+        except Exception as exc:
+            logger.exception("Autoren-Mapping konnte nicht gespeichert werden")
+            ui.notification_show(f"Fehler beim Speichern: {exc}", type="error", duration=5)
+
+    @reactive.effect
+    @reactive.event(input.delete_author_mapping)
+    async def _on_delete_author_mapping() -> None:
+        payload = input.delete_author_mapping()
+        mapping_id = str(payload.get("id") or "") if isinstance(payload, dict) else str(payload or "")
+        if not mapping_id:
+            return
+        try:
+            removed = await asyncio.to_thread(delete_author_mapping, mapping_id)
+            if removed:
+                await asyncio.to_thread(reapply_author_mappings_in_index)
+                state.imports_version.set(state.imports_version.get() + 1)
+                ui.notification_show("Autoren-Mapping entfernt und Index aktualisiert.", type="message", duration=3)
+        except Exception as exc:
+            logger.exception("Autoren-Mapping konnte nicht gelöscht werden")
+            ui.notification_show(f"Fehler beim Löschen: {exc}", type="error", duration=5)
+
+    @reactive.effect
+    @reactive.event(input.use_author_mapping_candidate)
+    def _on_use_author_mapping_candidate() -> None:
+        payload = input.use_author_mapping_candidate()
+        if not isinstance(payload, dict):
+            return
+        ui.update_text("author_map_canonical_name", value=str(payload.get("canonical_name") or ""))
+        ui.update_text("author_map_aliases", value=", ".join(payload.get("aliases") or []))
+        ui.update_text("author_map_note", value=str(payload.get("kind_label") or ""))
+
+    @output
+    @render.ui
+    def author_mapping_candidates_list() -> ui.Tag:
+        _ = state.imports_version.get()
+        candidates = find_author_mapping_candidates()
+        if not candidates:
+            return ui.div(
+                ui.p(
+                    "Keine verdächtigen Autoren-Abweichungen oder Typos im Index erkannt.",
+                    style="color: #166534; font-size: 13px; margin-top: 12px;",
+                )
+            )
+
+        rows = []
+        for cand in candidates:
+            cand_payload = json.dumps(cand)
+            counts = cand.get("counts") or {}
+            names_desc = ", ".join(
+                f"{nm} ({counts.get(nm, 0)}×)" if nm in counts else str(nm)
+                for nm in cand["names"]
+            )
+            rows.append(
+                ui.tags.tr(
+                    ui.tags.td(ui.span(str(cand["kind_label"]), class_="mi-badge")),
+                    ui.tags.td(names_desc),
+                    ui.tags.td(ui.strong(str(cand["canonical_name"]))),
+                    ui.tags.td(
+                        ui.tags.button(
+                            "Als Vorlage übernehmen",
+                            type="button",
+                            class_="btn btn-outline-primary btn-sm",
+                            onclick=(
+                                f"if(window.Shiny&&window.Shiny.setInputValue)"
+                                f"{{var p={cand_payload};p.ts=Date.now();window.Shiny.setInputValue('use_author_mapping_candidate',p,{{priority:'event'}});}}"
+                            ),
+                        ),
+                        style="text-align: right;",
+                    ),
+                )
+            )
+
+        return ui.div(
+            ui.h4(
+                f"Erkannte Autoren-Abweichungen ({len(candidates)})",
+                class_="mi-section-heading",
+                style="margin-top: 18px;",
+            ),
+            ui.div(
+                ui.tags.table(
+                    ui.tags.thead(
+                        ui.tags.tr(
+                            ui.tags.th("Erkennung"),
+                            ui.tags.th("Gefundene Schreibweisen"),
+                            ui.tags.th("Vorschlag (Kanonisch)"),
+                            ui.tags.th("", style="text-align: right;"),
+                        )
+                    ),
+                    ui.tags.tbody(*rows),
+                    class_="table table-sm table-hover mi-rating-table",
+                ),
+                class_="mi-rating-table-wrap",
+            ),
+        )
+
+    @output
+    @render.ui
+    def author_mappings_list() -> ui.Tag:
+        _ = state.imports_version.get()
+        entries = load_author_mappings()
+        if not entries:
+            return ui.p(
+                "Noch keine Autoren-Mappings hinterlegt.",
+                style="color: #5A687C; font-size: 13px; margin-top: 12px;",
+            )
+
+        rows = []
+        for entry in entries:
+            del_payload = json.dumps({"id": entry.id, "ts": 0})
+            rows.append(
+                ui.tags.tr(
+                    ui.tags.td(ui.strong(entry.canonical_name)),
+                    ui.tags.td(", ".join(entry.aliases) or "—"),
+                    ui.tags.td(entry.note or "—"),
+                    ui.tags.td(
+                        ui.tags.button(
+                            "Löschen",
+                            type="button",
+                            class_="btn btn-outline-danger btn-sm",
+                            onclick=(
+                                f"if(window.Shiny&&window.Shiny.setInputValue)"
+                                f"{{var p={del_payload};p.ts=Date.now();window.Shiny.setInputValue('delete_author_mapping',p,{{priority:'event'}});}}"
+                            ),
+                        ),
+                        style="text-align: right;",
+                    ),
+                )
+            )
+
+        return ui.div(
+            ui.h4(f"Aktive Autoren-Mappings ({len(entries)})", class_="mi-section-heading", style="margin-top: 16px;"),
+            ui.div(
+                ui.tags.table(
+                    ui.tags.thead(
+                        ui.tags.tr(
+                            ui.tags.th("Kanonischer Autorenname"),
+                            ui.tags.th("Zusammengeführte Schreibweisen / Typos"),
                             ui.tags.th("Notiz"),
                             ui.tags.th("", style="text-align: right;"),
                         )
