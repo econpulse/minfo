@@ -222,3 +222,48 @@ def test_logo_versioning_preserves_changed_logos(tmp_path: Path) -> None:
     path2_again = _save_extracted_logo(pdf_v2, xref2, "CH0126881561", logos_dir)
     assert path2_again == path2
     assert len(list(logos_dir.iterdir())) == 2
+
+
+def test_closely_spaced_consecutive_companies_not_merged() -> None:
+    import pymupdf
+
+    pdf = pymupdf.open()
+    p1 = pdf.new_page(width=595, height=842)
+    p1.insert_text((37, 110), "Morgeninfo vom 09.12.2026", fontsize=12)
+
+    p2 = pdf.new_page(width=595, height=842)
+    # Erstes Unternehmen (kurzer Text, ISIN endet bei y ~ 335)
+    p2.insert_text((37, 254), "LUKB Anlagequalität:", fontsize=9)
+    p2.insert_text((37, 266), "favorisiert", fontsize=9)
+    p2.insert_text((37, 293), "Nestlé", fontsize=9)
+    p2.insert_text((37, 308), "Kurs", fontsize=9)
+    p2.insert_text((80, 308), "CHF 87.6", fontsize=9)
+    p2.insert_text((37, 325), "ISIN", fontsize=9)
+    p2.insert_text((80, 325), "CH0038863350", fontsize=9)
+    p2.insert_text((170, 175), "Möglicher Cyberangriff", fontname="hebo", fontsize=10)
+    p2.insert_text((170, 195), "Kurzer Beitrag.", fontsize=9.5)
+
+    # Zweites Unternehmen startet nur ~86pt unterhalb (y = 421)
+    p2.insert_text((37, 421), "LUKB Anlagequalität:", fontsize=9)
+    p2.insert_text((37, 433), "gut", fontsize=9)
+    p2.insert_text((37, 459), "Swiss Prime Site (SPS)", fontsize=9)
+    p2.insert_text((37, 475), "Kurs", fontsize=9)
+    p2.insert_text((80, 475), "CHF 133.8", fontsize=9)
+    p2.insert_text((37, 492), "ISIN", fontsize=9)
+    p2.insert_text((80, 492), "CH0008038389", fontsize=9)
+    p2.insert_text((170, 365), "Gewinn aus Liegenschaftsverkäufen", fontname="hebo", fontsize=10)
+    p2.insert_text((170, 385), "Zweiter Beitrag.", fontsize=9.5)
+
+    doc = parse_morgeninfo_pdf_bytes(pdf.tobytes(), filename="close_spacing.pdf", extract_logos=False)
+    assert len(doc.part2_companies) == 2
+
+    first, second = doc.part2_companies
+    assert first.company_name == "Nestlé"
+    assert first.isin == "CH0038863350"
+    assert first.price == "CHF 87.6"
+    assert first.rating == "favorisiert"
+
+    assert second.company_name == "Swiss Prime Site (SPS)"
+    assert second.isin == "CH0008038389"
+    assert second.price == "CHF 133.8"
+    assert second.rating == "gut"

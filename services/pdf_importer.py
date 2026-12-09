@@ -255,7 +255,9 @@ def _parse_company_left_anchors(left_blocks: list[dict[str, Any]]) -> list[dict[
             clusters.append([blk])
             continue
         prev_bottom = max(item["bbox"][3] for item in clusters[-1])
-        if blk["bbox"][1] - prev_bottom > 90.0:
+        blk_lines = [_line_text(l) for l in blk.get("lines", []) if _line_text(l)]
+        starts_new_rating = bool(blk_lines and blk_lines[0].startswith("LUKB Anlagequalität"))
+        if starts_new_rating or (blk["bbox"][1] - prev_bottom > 40.0):
             clusters.append([blk])
         else:
             clusters[-1].append(blk)
