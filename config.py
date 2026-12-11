@@ -35,8 +35,21 @@ TYPST_CACHE_DIR = _resolve_typst_cache_dir()
 TIMESERIES_PARQUET_PATH = Path(
     os.getenv("MORGENINFO_TIMESERIES_PARQUET", str(BASE_DIR / "Zeitreihen.parquet"))
 ).resolve()
+TIMESERIES_DIR = DATA_DIR / "timeseries"
+UPLOADED_TIMESERIES_PARQUET_PATH = TIMESERIES_DIR / "Zeitreihen.parquet"
+UPLOADED_TIMESERIES_META_PATH = TIMESERIES_DIR / "metadata.json"
 
-for _dir in (DATA_DIR, IMPORTS_DIR, ASSETS_DIR, LOGOS_DIR, TEMPLATES_DIR, WWW_DIR, FONTS_DIR, TYPST_CACHE_DIR):
+for _dir in (
+    DATA_DIR,
+    IMPORTS_DIR,
+    TIMESERIES_DIR,
+    ASSETS_DIR,
+    LOGOS_DIR,
+    TEMPLATES_DIR,
+    WWW_DIR,
+    FONTS_DIR,
+    TYPST_CACHE_DIR,
+):
     _dir.mkdir(parents=True, exist_ok=True)
 
 

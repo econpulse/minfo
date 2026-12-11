@@ -14,3 +14,4 @@ class SessionState:
         self.active_keyword: reactive.Value[str] = reactive.Value("")
         self.is_filtered_mode: reactive.Value[bool] = reactive.Value(False)
         self.filter_total_count: reactive.Value[int] = reactive.Value(0)
+        self.timeseries_version: reactive.Value[int] = reactive.Value(0)

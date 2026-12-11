@@ -64,12 +64,21 @@ def dashboard_ui() -> ui.Tag:
                     ui.output_ui("typst_preview_view"),
                 ),
                 ui.nav_panel(
-                    "Extrahierte Blöcke (Teil 2 & 3)",
-                    ui.output_ui("extracted_blocks_view"),
-                ),
-                ui.nav_panel(
-                    "JSON-Output",
-                    ui.output_ui("raw_json_view"),
+                    "Einlese-Resultate",
+                    ui.div(
+                        ui.navset_pill(
+                            ui.nav_panel(
+                                "Extrahierte Blöcke (Teil 2 & 3)",
+                                ui.output_ui("extracted_blocks_view"),
+                            ),
+                            ui.nav_panel(
+                                "JSON-Output",
+                                ui.output_ui("raw_json_view"),
+                            ),
+                            id="ingest_results_subtabs",
+                        ),
+                        style="padding-top: 12px;",
+                    ),
                 ),
                 ui.nav_panel(
                     "Fehlende Autoren",
@@ -264,6 +273,33 @@ def dashboard_ui() -> ui.Tag:
                             id="mapping_subtabs",
                         ),
                         style="padding-top: 12px;",
+                    ),
+                ),
+                ui.nav_panel(
+                    "Zeitreihen",
+                    ui.div(
+                        ui.h4("Zeitreihen-Parquet aktualisieren", class_="mi-section-heading"),
+                        ui.p(
+                            "Lädt eine neue Parquet-Datei mit der vollständigen Zeitreihen-Historie "
+                            "(erwartete Spalten: isin oder ticker, date, value; optional name). "
+                            "Der genaue Dateiname spielt keine Rolle — die neue Datei ersetzt die bisherige "
+                            "Historie sofort und ohne Redeploy.",
+                            style="font-size: 13px; color: #5A687C; margin-bottom: 12px;",
+                        ),
+                        ui.output_ui("timeseries_status_view"),
+                        ui.div(
+                            ui.input_file(
+                                "timeseries_parquet_upload",
+                                "Zeitreihen-Parquet hochladen (.parquet)",
+                                accept=[".parquet"],
+                                multiple=False,
+                                button_label="Parquet wählen…",
+                                placeholder="Beliebige .parquet-Datei laden",
+                                width="380px",
+                            ),
+                            style="margin-top: 14px;",
+                        ),
+                        style="padding-top: 12px; max-width: 720px;",
                     ),
                 ),
                 ui.nav_panel(

@@ -186,3 +186,81 @@ def test_chart_excludes_publication_date_close(tmp_path: Path, monkeypatch: pyte
     # 100.0 -> 120.0 (+20.0%), Schlusskurs vom 2026-12-04 (999.0) muss ausgeschlossen sein
     assert "+20.0%" in svg_text
     assert "999" not in svg_text
+
+
+def test_save_uploaded_timeseries_parquet_arbitrary_filename_and_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import database.repository as repo
+
+    uploaded_parquet = tmp_path / "timeseries" / "Zeitreihen.parquet"
+    uploaded_meta = tmp_path / "timeseries" / "metadata.json"
+    monkeypatch.setattr(repo, "UPLOADED_TIMESERIES_PARQUET_PATH", uploaded_parquet)
+    monkeypatch.setattr(repo, "UPLOADED_TIMESERIES_META_PATH", uploaded_meta)
+    monkeypatch.setattr(repo, "TIMESERIES_PARQUET_PATH", repo._CONFIG_TIMESERIES_PARQUET_PATH)
+    repo.invalidate_parquet_cache()
+
+    def _make_parquet_bytes(rows: dict) -> bytes:
+        buf = pa.BufferOutputStream()
+        pq.write_table(pa.table(rows), buf)
+        return buf.getvalue().to_pybytes()
+
+    raw_v1 = _make_parquet_bytes(
+        {
+            "isin": ["CH0126881561", "CH0126881561"],
+            "date": [date(2026, 1, 2), date(2026, 6, 2)],
+            "value": [110.0, 130.0],
+            "name": ["Swiss Re AG", "Swiss Re AG"],
+        }
+    )
+    meta1 = repo.save_uploaded_timeseries_parquet(
+        raw_v1,
+        original_filename=r"C:\exports\mein_export_2026_12.parquet",
+    )
+    assert meta1["original_filename"] == "mein_export_2026_12.parquet"
+    assert meta1["isin_count"] == 1
+    assert meta1["point_count"] == 2
+    assert meta1["date_min"] == "2026-01-02"
+    assert meta1["date_max"] == "2026-06-02"
+
+    res1 = repo.query_timeseries_data(["CH0126881561"])
+    assert res1["CH0126881561"]["points"][-1][1] == pytest.approx(130.0)
+
+    status1 = repo.get_timeseries_status()
+    assert status1["source_type"] == "uploaded"
+    assert status1["original_filename"] == "mein_export_2026_12.parquet"
+
+    # Zweiter Upload mit anderem Namen ersetzt Historie vollständig
+    raw_v2 = _make_parquet_bytes(
+        {
+            "ticker": ["FR0000131906", "FR0000131906"],
+            "date": [date(2026, 2, 1), date(2026, 12, 1)],
+            "value": [25.0, 29.5],
+        }
+    )
+    meta2 = repo.save_uploaded_timeseries_parquet(raw_v2, original_filename="kurse_neu.parquet")
+    assert meta2["original_filename"] == "kurse_neu.parquet"
+    res2 = repo.query_timeseries_data(["CH0126881561", "FR0000131906"])
+    assert "CH0126881561" not in res2
+    assert res2["FR0000131906"]["points"][-1][1] == pytest.approx(29.5)
+
+    # Ungültiger Upload darf bestehende Datei nicht überschreiben
+    bad_bytes = _make_parquet_bytes({"foo": ["a"], "bar": [1]})
+    with pytest.raises(ValueError, match="erwartete Spalten"):
+        repo.save_uploaded_timeseries_parquet(bad_bytes, original_filename="ungueltig.parquet")
+    res_after_bad = repo.query_timeseries_data(["FR0000131906"])
+    assert res_after_bad["FR0000131906"]["points"][-1][1] == pytest.approx(29.5)
+
+
+def test_dashboard_tabs_einlese_resultate_and_zeitreihen() -> None:
+    from ui.dashboard import dashboard_ui
+
+    html_str = str(dashboard_ui())
+    assert "Einlese-Resultate" in html_str
+    assert "Extrahierte Blöcke (Teil 2 &amp; 3)" in html_str or "Extrahierte Blöcke (Teil 2 & 3)" in html_str
+    assert "JSON-Output" in html_str
+    assert "ingest_results_subtabs" in html_str
+    assert "Zeitreihen" in html_str
+    assert "timeseries_parquet_upload" in html_str

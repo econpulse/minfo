@@ -13,7 +13,11 @@ from datetime import date, timedelta
 from pathlib import Path
 from shiny import Inputs, Outputs, Session, reactive, render, ui
 
-from database.repository import parse_flexible_date
+from database.repository import (
+    get_timeseries_status,
+    parse_flexible_date,
+    save_uploaded_timeseries_parquet,
+)
 from schemas.morgeninfo import MorgeninfoDocument
 from server.state import SessionState
 from services.author_backfill import (
@@ -616,9 +620,99 @@ def register_import_handlers(input: Inputs, output: Outputs, session: Session, s
             logger.exception("Backup-Import fehlgeschlagen")
             ui.notification_show(f"Fehler beim Backup-Import: {exc}", type="error", duration=7)
 
+    @reactive.effect
+    @reactive.event(input.timeseries_parquet_upload)
+    async def _on_timeseries_parquet_upload() -> None:
+        files = input.timeseries_parquet_upload()
+        if not files:
+            return
+        file_info = files[0]
+        orig_name = str(file_info.get("name") or "Zeitreihen.parquet")
+        datapath = file_info.get("datapath")
+        if not datapath or not Path(datapath).exists():
+            ui.notification_show("Temporäre Upload-Datei nicht gefunden.", type="warning", duration=5)
+            return
+        if Path(orig_name).suffix.lower() != ".parquet":
+            ui.notification_show(
+                f"{orig_name}: Bitte eine gültige .parquet-Datei auswählen.",
+                type="warning",
+                duration=6,
+            )
+            return
+        try:
+            raw_bytes = await asyncio.to_thread(Path(datapath).read_bytes)
+            meta = await asyncio.to_thread(save_uploaded_timeseries_parquet, raw_bytes, orig_name)
+            invalidate_assets_cache()
+            state.timeseries_version.set(state.timeseries_version.get() + 1)
+            date_span = (
+                f"{meta['date_min']} bis {meta['date_max']}"
+                if meta.get("date_min") and meta.get("date_max")
+                else "unbekannt"
+            )
+            ui.notification_show(
+                f"Zeitreihen aktualisiert ({meta['original_filename']}): "
+                f"{meta['isin_count']} Titel, {meta['point_count']} Datenpunkte ({date_span}).",
+                type="message",
+                duration=7,
+            )
+        except Exception as exc:
+            logger.exception("Zeitreihen-Parquet-Upload fehlgeschlagen")
+            ui.notification_show(f"Fehler beim Parquet-Upload: {exc}", type="error", duration=8)
+
+    @output
+    @render.ui
+    def timeseries_status_view() -> ui.Tag:
+        state.timeseries_version.get()
+        status = get_timeseries_status()
+
+        def _fmt_size(num_bytes: int) -> str:
+            if num_bytes >= 1024 * 1024:
+                return f"{num_bytes / (1024 * 1024):.2f} MB"
+            if num_bytes >= 1024:
+                return f"{num_bytes / 1024:.1f} KB"
+            return f"{num_bytes} B"
+
+        if status["source_type"] == "database":
+            return ui.div(
+                ui.div(
+                    ui.strong("Aktive Quelle: "),
+                    ui.span(status["source_label"]),
+                    style="margin-bottom: 4px;",
+                ),
+                ui.div(
+                    "Aktuell ist keine Parquet-Datei hinterlegt; Kurscharts nutzen den Datenbank-Fallback.",
+                    style="font-size: 12.5px; color: #5A687C;",
+                ),
+                class_="mi-map-card",
+            )
+
+        date_span = (
+            f"{status['date_min']} bis {status['date_max']}"
+            if status.get("date_min") and status.get("date_max")
+            else "—"
+        )
+        return ui.div(
+            ui.div(
+                ui.strong("Aktive Quelle: "),
+                ui.span(status["source_label"]),
+                style="margin-bottom: 6px;",
+            ),
+            ui.div(
+                ui.div(ui.strong("Dateiname: "), ui.code(str(status["original_filename"] or "—"))),
+                ui.div(ui.strong("Aktualisiert: "), str(status["uploaded_at"] or "—")),
+                ui.div(ui.strong("Grösse: "), _fmt_size(status["size_bytes"])),
+                ui.div(ui.strong("Titel (ISIN/Ticker): "), f"{status['isin_count']:,}".replace(",", "'")),
+                ui.div(ui.strong("Datenpunkte: "), f"{status['point_count']:,}".replace(",", "'")),
+                ui.div(ui.strong("Zeitraum: "), date_span),
+                style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 14px; font-size: 13px;",
+            ),
+            class_="mi-map-card",
+        )
+
     @output
     @render.ui
     async def typst_preview_view() -> ui.Tag:
+        state.timeseries_version.get()
         doc = state.current_doc.get()
         if doc is None:
             if state.is_filtered_mode.get():
